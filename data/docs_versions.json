@@ -203,7 +203,7 @@
       "default": "v0.3.2",
       "development": {
         "ref": "main",
-        "sha": "984a989a3f315460d1c712627783bf1d3bd1205a"
+        "sha": "1fdcb74f198e981b7834ae5ea6d96e5a35490394"
       },
       "status": "Grid is a technical preview; review its release-scoped deployment requirements and limitations.",
       "exclude": [],

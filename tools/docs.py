@@ -85,7 +85,7 @@ class ExampleContext:
     sha: str
     config: dict
     repo: Path
-    descriptions: dict[str, str]
+    descriptions: dict[str, dict[str, str] | str]
     known_paths: set[str]
     assets: Path
     working: bool
@@ -499,8 +499,83 @@ def markdown_links(text: str):
     yield from targets("".join(chunk))
 
 
+def example_readme_descriptions(repo: Path, sha: str, *, working: bool,
+                                known_paths: set[str]) -> dict[str, dict[str, str]]:
+    """Read file summaries from tables and lists in the selected example READMEs."""
+    descriptions: dict[str, dict[str, str]] = {}
+    readmes = sorted(path for path in known_paths
+                     if path.startswith("examples/") and PurePosixPath(path).name.lower() == "readme.md")
+    for readme_path in readmes:
+        body = read_blob(repo, sha, readme_path, working=working)
+        if body is None:
+            continue
+        fence: str | None = None
+        headers: list[str] | None = None
+        for line in body.decode("utf-8", "replace").splitlines():
+            marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if marker:
+                token = marker.group(1)[0]
+                if fence is None:
+                    fence = token
+                elif token == fence:
+                    fence = None
+                continue
+            if fence is not None:
+                continue
+            if not line.strip().startswith("|"):
+                # A number of source READMEs describe companion files as list items
+                # instead of tables (for example, one Helm values file per site).
+                item = re.match(r"^\s*[-*+]\s+(.+?)\s+(?:--|—|:)\s+(.+?)\s*$", line)
+                if item:
+                    first, summary = item.groups()
+                    link = re.search(r"\[([^\]]+)\]\(([^)]+)\)", first)
+                    code = re.search(r"`([^`]+)`", first)
+                    label = plain_text(link.group(1)) if link else (code.group(1) if code else plain_text(first))
+                    raw_path = link.group(2) if link else (code.group(1) if code else label)
+                    raw_path = raw_path.split(None, 1)[0].split("#", 1)[0].split("?", 1)[0]
+                    target = normalized_repo_path(readme_path, unquote(raw_path))
+                    if target and target.startswith("examples/") and target in known_paths:
+                        entry = descriptions.setdefault(target, {})
+                        if label and label != raw_path:
+                            entry["title"] = plain_text(label)
+                        entry["summary"] = plain_text(summary)
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if not cells:
+                continue
+            normalized = [plain_text(cell).strip().lower() for cell in cells]
+            if all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells):
+                continue
+            if normalized[0] in {"file", "example", "path", "configuration"}:
+                headers = normalized
+                continue
+            if headers is None or len(cells) != len(headers):
+                continue
+            first = cells[0]
+            link = re.search(r"\[([^\]]+)\]\(([^)]+)\)", first)
+            code = re.search(r"`([^`]+)`", first)
+            label = plain_text(link.group(1)) if link else (plain_text(code.group(1)) if code else plain_text(first))
+            raw_path = link.group(2).split(None, 1)[0] if link else (code.group(1) if code else label)
+            raw_path = raw_path.split("#", 1)[0].split("?", 1)[0]
+            target = normalized_repo_path(readme_path, unquote(raw_path))
+            if not target or not target.startswith("examples/") or target not in known_paths:
+                continue
+            preferred = next((index for index, name in enumerate(headers)
+                              if any(key in name for key in ("description", "summary", "purpose", "use it when"))), None)
+            summary_index = preferred if preferred not in (None, 0) else len(cells) - 1
+            summary = plain_text(cells[summary_index]) if summary_index < len(cells) else ""
+            entry: dict[str, str] = {}
+            if label and label != raw_path:
+                entry["title"] = label
+            if summary and summary_index != 0:
+                entry["summary"] = summary
+            if entry:
+                descriptions[target] = entry
+    return descriptions
+
+
 def linked_examples(source_files: list[Path], source_root: Path, *, repo: Path, sha: str,
-                    working: bool, known_paths: set[str]) -> tuple[dict[str, bytes], set[str], dict[str, str]]:
+                    working: bool, known_paths: set[str]) -> tuple[dict[str, bytes], set[str], dict[str, dict[str, str]]]:
     """Load only textual examples linked by selected Markdown pages."""
     paths: set[str] = set()
     directories: set[str] = set()
@@ -536,15 +611,7 @@ def linked_examples(source_files: list[Path], source_root: Path, *, repo: Path, 
         if "\0" not in value:
             examples[path] = body
 
-    descriptions: dict[str, str] = {}
-    readme = read_blob(repo, sha, "examples/README.md", working=working)
-    if readme is not None:
-        for line in readme.decode("utf-8", "replace").splitlines():
-            match = re.match(r"^\s*\|\s*\[[^]]+\]\(([^)]+)\)\s*\|\s*(.*?)\s*\|\s*$", line)
-            if match:
-                target = normalized_repo_path("examples/README.md", match.group(1))
-                if target and target.startswith("examples/"):
-                    descriptions[target] = plain_text(match.group(2))
+    descriptions = example_readme_descriptions(repo, sha, working=working, known_paths=known_paths)
     return examples, directories, descriptions
 
 
@@ -578,16 +645,89 @@ def example_config_groups(configs: dict[str, bytes]) -> set[str]:
     return groups if configs else set()
 
 
-def example_source_mapping(examples: dict[str, bytes], directories: set[str]) -> dict[str, str]:
+def selected_example_metadata(value: dict, version: str | None) -> dict:
+    base = {key: item for key, item in value.items() if key != "versions"}
+    versions = value.get("versions", {})
+    if version and isinstance(versions, dict) and isinstance(versions.get(version), dict):
+        base.update(versions[version])
+    return base
+
+
+def example_group_metadata(product: str, group_path: str, version: str | None = None) -> dict:
+    global _EXAMPLE_METADATA_CACHE
+    if _EXAMPLE_METADATA_CACHE is None:
+        _EXAMPLE_METADATA_CACHE = json.loads(EXAMPLE_METADATA.read_text(encoding="utf-8"))
+    groups = _EXAMPLE_METADATA_CACHE.get(product, {}).get("_groups", {})
+    value = groups.get(group_path, {})
+    return selected_example_metadata(value, version) if isinstance(value, dict) else {}
+
+
+def example_group_ancestors(group_path: str) -> list[str]:
+    parts = PurePosixPath(group_path).parts
+    if not parts or parts[0] != "examples":
+        return []
+    return ["/".join(parts[:index]) for index in range(len(parts), 1, -1)]
+
+
+def authored_example_groups(product: str | None, version: str | None) -> dict[str, dict]:
+    if not product:
+        return {}
+    global _EXAMPLE_METADATA_CACHE
+    if _EXAMPLE_METADATA_CACHE is None:
+        _EXAMPLE_METADATA_CACHE = json.loads(EXAMPLE_METADATA.read_text(encoding="utf-8"))
+    groups = _EXAMPLE_METADATA_CACHE.get(product, {}).get("_groups", {})
+    return {
+        path: selected_example_metadata(value, version)
+        for path, value in groups.items()
+        if isinstance(value, dict) and selected_example_metadata(value, version)
+    }
+
+
+def nearest_authored_example_group(source_path: str, groups: dict[str, dict]) -> str | None:
+    return next((group for group in sorted(groups, key=len, reverse=True)
+                 if source_path.startswith(group + "/")), None)
+
+
+def example_group_paths(examples: dict[str, bytes], directories: set[str], configs: dict[str, bytes],
+                        *, product: str | None = None, version: str | None = None) -> set[str]:
+    groups = example_config_groups(configs)
+    authored = authored_example_groups(product, version)
+    for path in examples:
+        parts = PurePosixPath(path).parts
+        if len(parts) > 2 and parts[0] == "examples" and parts[1] != "configs":
+            top = "/".join(parts[:2])
+            groups.add(top)
+            curated = nearest_authored_example_group(path, authored)
+            groups.add(curated or PurePosixPath(path).parent.as_posix())
+    for path in directories:
+        parts = PurePosixPath(path).parts
+        if len(parts) > 1 and parts[0] == "examples":
+            groups.add("/".join(parts[:2]))
+            curated = next((group for group in sorted(authored, key=len, reverse=True)
+                            if path == group or path.startswith(group + "/") or group.startswith(path + "/")), None)
+            groups.add(curated or path)
+    for path in authored:
+        if any(example.startswith(path + "/") for example in examples) or any(
+            directory == path or directory.startswith(path + "/") or path.startswith(directory + "/")
+            for directory in directories
+        ):
+            groups.add(path)
+    return groups
+
+
+def example_source_mapping(examples: dict[str, bytes], directories: set[str], *,
+                           product: str | None = None, version: str | None = None) -> dict[str, str]:
     mapping = {path: example_content_path(path) for path in examples}
     if not examples and not directories:
         return mapping
     mapping.update({"examples": "examples/_index.md", "examples/README.md": "examples/_index.md"})
     configs = {path: body for path, body in examples.items()
                if path.startswith("examples/configs/") and PurePosixPath(path).suffix.lower() in {".yaml", ".yml"}}
-    groups = example_config_groups(configs)
+    groups = example_group_paths(examples, directories, configs, product=product, version=version)
     mapping.update({group: f"{group}/_index.md" for group in groups})
-    mapping.update({directory: mapping.get(directory, "examples/_index.md") for directory in directories})
+    for directory in directories:
+        curated = nearest_authored_example_group(directory, authored_example_groups(product, version))
+        mapping[directory] = mapping.get(directory, mapping.get(curated, "examples/_index.md"))
     return mapping
 
 
@@ -604,41 +744,116 @@ def copy_extra_assets(context: ExampleContext) -> None:
         destination.write_bytes(body)
 
 
-def example_metadata(product: str, source_path: str, content: bytes, descriptions: dict[str, str]) -> dict:
+def humanize_example_stem(source_path: str) -> str:
+    stem = PurePosixPath(source_path).stem
+    if stem.lower().endswith(".example"):
+        stem = stem[:-8] + " example"
+    words = stem.replace("-", " ").replace("_", " ").split()
+    acronyms = {
+        "ai": "AI", "byo": "BYO", "grpc": "gRPC", "http": "HTTP", "https": "HTTPS",
+        "mcp": "MCP", "mtls": "mTLS", "tcp": "TCP", "tls": "TLS", "llm": "LLM",
+        "llmd": "llm-d", "grid": "Grid", "praxis": "Praxis", "openshell": "OpenShell",
+        "epp": "EPP", "jsonrpc": "JSON-RPC", "a2a": "A2A",
+    }
+    return " ".join(acronyms.get(word.lower(), word.capitalize()) for word in words)
+
+
+def example_source_details(source_path: str, content: bytes) -> tuple[str, str]:
+    text = content.decode("utf-8", "replace")
+    suffix = PurePosixPath(source_path).suffix.lower()
+    if suffix == ".md":
+        title_match = HEADING.search(text)
+        title = plain_text(title_match.group(1)) if title_match else ""
+        body = text[title_match.end():] if title_match else text
+        paragraphs = []
+        for block in re.split(r"\n\s*\n", body):
+            block = block.strip()
+            if not block or block.startswith(("#", "```", "~~~", "|")):
+                continue
+            paragraphs.append(plain_text(block))
+            if paragraphs:
+                break
+        return title, paragraphs[0] if paragraphs else ""
+
+    comments = []
+    for line in text.splitlines()[:40]:
+        stripped = line.strip()
+        if not stripped and not comments:
+            continue
+        if stripped.startswith(("#!", "---")) and not comments:
+            continue
+        marker = next((prefix for prefix in ("#", "//", ";") if stripped.startswith(prefix)), None)
+        if marker:
+            comments.append(stripped[len(marker):].strip())
+        elif stripped:
+            break
+        elif comments:
+            break
+    summary = " ".join(comment for comment in comments if comment).strip()
+    title = re.split(r"(?<=[.!?])\s+", summary, maxsplit=1)[0].strip().rstrip(".") if summary else ""
+    if len(title) > 90:
+        title = ""
+    return title, summary
+
+
+def example_metadata(product: str, source_path: str, content: bytes,
+                     descriptions: dict[str, dict[str, str] | str], version: str | None = None) -> dict:
     global _EXAMPLE_METADATA_CACHE
     if _EXAMPLE_METADATA_CACHE is None:
         _EXAMPLE_METADATA_CACHE = json.loads(EXAMPLE_METADATA.read_text(encoding="utf-8"))
     product_meta = _EXAMPLE_METADATA_CACHE.get(product, {})
-    authored = product_meta.get(source_path, {})
+    raw_authored = product_meta.get(source_path, {})
+    authored = selected_example_metadata(raw_authored, version) if isinstance(raw_authored, dict) else {}
+    source_description = descriptions.get(source_path, {})
+    if isinstance(source_description, str):
+        source_description = {"summary": source_description}
+    source_description = source_description if isinstance(source_description, dict) else {}
     text = content.decode("utf-8", "replace")
-    title = PurePosixPath(source_path).stem.replace("-", " ").replace("_", " ").title()
-    group = PurePosixPath(source_path).parent.relative_to("examples/configs").as_posix()
-    summary = authored.get("summary") or descriptions.get(source_path) or f"{title} configuration for {group.replace('-', ' ')}."
-    if len(summary) < 20:
-        summary = f"{summary} Configuration example for {product}."
+    source_title, source_summary = example_source_details(source_path, content)
+    path_label = PurePosixPath(source_path).name
+    table_title = source_description.get("title", "")
+    if table_title and (table_title == path_label or table_title.endswith(PurePosixPath(path_label).suffix)):
+        table_title = ""
+    title = (authored.get("title") or authored.get("task") or table_title or source_title
+             or humanize_example_stem(source_path))
+    parent = PurePosixPath(source_path).parent
+    group_path = parent.as_posix()
+    group_meta = next((metadata for ancestor in example_group_ancestors(group_path)
+                       if (metadata := example_group_metadata(product, ancestor, version))), {})
+    if authored.get("group"):
+        group = authored["group"]
+    elif group_path == "examples/configs":
+        group = "General configurations"
+    elif group_meta.get("title"):
+        group = group_meta["title"]
+    else:
+        group = " / ".join(part.replace("-", " ").replace("_", " ").title()
+                            for part in parent.parts[1:])
+    summary = authored.get("summary") or source_description.get("summary") or source_summary or group_meta.get("summary", "")
     category = authored.get("category")
-    if category not in {"practical", "integration", "fixture"}:
-        category = "fixture" if "fixture" in PurePosixPath(source_path).stem.lower() else (
-            "integration" if INTEGRATION_MARKERS.search(source_path + " " + summary + " " + text) else "practical"
-        )
-    task = authored.get("task") or summary
-    prerequisites = authored.get("prerequisites")
-    if prerequisites is None:
-        prerequisites = (
-            ["The matching test or replay fixture; this is not a standalone deployment configuration."]
-            if category == "fixture" else
-            ["The external service, credentials, or certificates referenced by this configuration."]
-            if category == "integration" else
-            ["The product runtime and any backend services referenced by this configuration."]
-        )
+    is_config_example = source_path.startswith("examples/configs/") and PurePosixPath(source_path).suffix.lower() in {".yaml", ".yml"}
+    if category not in {"practical", "integration", "fixture", "guide", "companion"}:
+        if is_config_example:
+            category = ("fixture" if "fixture" in PurePosixPath(source_path).stem.lower() else
+                        "integration" if INTEGRATION_MARKERS.search(source_path + " " + summary + " " + text) else
+                        "practical")
+        elif source_path.startswith("examples/helm/") and PurePosixPath(source_path).suffix.lower() in {".yaml", ".yml"}:
+            category = "companion"
+        else:
+            category = None
+    task = authored.get("task") or source_description.get("task")
+    prerequisites = authored.get("prerequisites", [])
     outcome = authored.get("outcome")
-    search_terms = list(dict.fromkeys([task, summary, group, *prerequisites]))
-    # Curated showcase rank: position of this path in the product's metadata
-    # key sequence. Drives featured-example ordering; unauthored paths sort last.
-    featured_order = list(product_meta).index(source_path) if source_path in product_meta else len(product_meta)
+    related_guides = authored.get("related_guides", group_meta.get("related_guides", []))
+    authored_paths = [path for path in product_meta if path != "_groups"]
+    featured_order = authored.get("featured_order", authored_paths.index(source_path) if source_path in authored_paths else len(authored_paths))
+    search_terms = list(dict.fromkeys([value for value in [task, title, summary, group,
+                                                           *prerequisites,
+                                                           *(item.get("label", "") for item in related_guides)] if value]))
     return {
         "title": title, "summary": summary, "task": task, "group": group,
         "category": category, "prerequisites": prerequisites, "outcome": outcome,
+        "related_guides": related_guides, "guide_group": group_meta.get("title"),
         "featured": bool(authored.get("featured")), "featured_order": featured_order,
         "search_terms": search_terms,
     }
@@ -660,29 +875,58 @@ def example_resources(content: bytes, source_path: str, known_paths: set[str]) -
 def example_page_description(context: ExampleContext, source_path: str, content: bytes,
                              details: dict | None) -> tuple[str, str, str, set[str]]:
     if details:
-        classification = {"practical": "Practical", "integration": "Setup-dependent integration", "fixture": "Test fixture"}[details["category"]]
-        intro = f"**Category:** {classification}  \n**Task:** {details['task']}\n"
+        classification = {
+            "practical": "Practical configuration", "integration": "Setup-dependent integration",
+            "fixture": "Test fixture", "guide": "Guide", "companion": "Companion configuration",
+        }.get(details["category"])
+        fields = []
+        if classification:
+            fields.append(f"**Category:** {classification}")
+        if details["task"]:
+            fields.append(f"**Task:** {details['task']}")
         if details["prerequisites"]:
-            intro += "\n**Prerequisites:** " + "; ".join(details["prerequisites"]) + "\n"
+            fields.append("**Prerequisites:** " + "; ".join(details["prerequisites"]))
         if details["outcome"]:
-            intro += f"\n**Expected outcome:** {details['outcome']}\n"
-        if context.product in {"praxis", "ai"} and context.version != "dev" and not example_requires_custom_build(content):
+            fields.append(f"**Expected outcome:** {details['outcome']}")
+        if details["related_guides"]:
+            links = []
+            for guide in details["related_guides"]:
+                if not isinstance(guide, dict) or not guide.get("label"):
+                    continue
+                href = example_related_guide_href(context, guide)
+                if href:
+                    links.append(f"[{guide['label']}]({href})")
+            if links:
+                fields.append("**Related guide:** " + ", ".join(links))
+        is_config_example = source_path.startswith("examples/configs/")
+        if (is_config_example and context.product in {"praxis", "ai"} and context.version != "dev"
+                and details["category"] != "fixture" and not example_requires_custom_build(content)):
             quickstart_href = "/guides/first-proxy/" if context.product == "praxis" else "/ai/container-quickstart/"
             quickstart_label = "first reverse-proxy tutorial" if context.product == "praxis" else "container quickstart"
             image_tag = next(release["tag"] for release in context.config["releases"]
                              if release["version"] == context.version).removeprefix("v")
             image = f"ghcr.io/praxis-proxy/{context.product}:{image_tag}"
-            intro += f"\n**Run it:** Use `{image}` and follow the [{quickstart_label}]({quickstart_href}) to mount and start the configuration.\n"
-        intro += "\nThis configuration comes from the selected release. The example has not been run here; external services are not bundled.\n"
+            fields.append(f"**Run it:** Use `{image}` and follow the [{quickstart_label}]({quickstart_href}) to mount and start the configuration.")
+        intro = "\n\n".join(fields) + ("\n" if fields else "")
         return details["title"], details["summary"], intro, example_resources(content, source_path, context.known_paths)
-    title = PurePosixPath(source_path).stem.replace("-", " ").replace("_", " ").title()
-    summary = context.descriptions.get(source_path) or (
-        f"Source example file {source_path.removeprefix('examples/')} from the "
-        f"{context.config['name']} {context.version} snapshot."
-    )
-    if len(summary) < 20:
-        summary = f"{summary} Example source for {context.config['name']}."
-    return title, summary, "This file is copied from the selected source snapshot.\n", set()
+    title, summary = example_source_details(source_path, content)
+    title = title or humanize_example_stem(source_path)
+    return title, summary, "", example_resources(content, source_path, context.known_paths)
+
+
+def example_related_guide_href(context: ExampleContext, guide: dict) -> str | None:
+    if guide.get("url"):
+        return guide["url"]
+    source = guide.get("source")
+    if not isinstance(source, str) or not source:
+        return None
+    if source.startswith("docs/"):
+        output = map_product_doc(context.config, source)
+        if output:
+            return site_url(context.product, context.version, output)
+    if source.startswith("examples/"):
+        return f"{context.config['repo']}/blob/{context.sha}/{quote(source, safe='/')}"
+    return None
 
 
 def example_requires_custom_build(content: bytes) -> bool:
@@ -735,9 +979,9 @@ def example_page_body(source_path: str, content: bytes, intro: str,
         text = hide_default_build_commands(text)
     fence_length = max((len(match.group(0)) for match in re.finditer(r"`+", text)), default=2) + 1
     fence = "`" * max(3, fence_length)
-    body = intro + f"\nDownload the [source file]({download})."
+    body = intro + f"\nDownload the [example file]({download})."
     if companion_links:
-        body += "\n\nCompanion resources from the same snapshot:\n\n" + "\n".join(companion_links)
+        body += "\n\nRelated files:\n\n" + "\n".join(companion_links)
     body += f"\n\n{fence}{PurePosixPath(source_path).suffix.removeprefix('.')}\n{text}"
     return body + ("" if text.endswith("\n") else "\n") + f"{fence}\n"
 
@@ -757,14 +1001,22 @@ def example_page_frontmatter(context: ExampleContext, source_path: str, output_p
             "to": source_path,
         },
         "description": summary, "summary": summary, "reader_need": "Reference", "topic": "Examples",
+        "example_page": True,
         "order": order, "preview_dirty": bool(context.source_status),
     }
-    if details:
+    if details and details["category"]:
         metadata.update({
             "example_category": details["category"], "example_task": details["task"],
             "example_group": details["group"], "example_prerequisites": details["prerequisites"],
             "example_outcome": details["outcome"], "example_featured": details["featured"],
             "example_order": details["featured_order"], "example_search": details["search_terms"],
+        })
+    elif details:
+        metadata.update({
+            "example_task": details["task"], "example_group": details["group"],
+            "example_prerequisites": details["prerequisites"], "example_outcome": details["outcome"],
+            "example_featured": details["featured"], "example_order": details["featured_order"],
+            "example_search": details["search_terms"],
         })
     if version == "dev" and context.edit_branch:
         metadata["edit_url"] = f"{config['repo']}/edit/{context.edit_branch}/{source_path}"
@@ -837,85 +1089,119 @@ def write_example_catalog_index(context: ExampleContext, samples: list[tuple[str
     index_source = "examples/README.md" if "examples/README.md" in context.known_paths else "examples"
     featured = sorted(
         (item for item in configs.items()
-         if example_metadata(product, item[0], item[1], descriptions)["featured"]),
-        key=lambda item: example_metadata(product, item[0], item[1], descriptions)["featured_order"],
+         if example_metadata(product, item[0], item[1], descriptions, version)["featured"]),
+        key=lambda item: example_metadata(product, item[0], item[1], descriptions, version)["featured_order"],
     )
     other_samples = [(path, body) for path, body in samples if path not in configs]
     categories = sorted({PurePosixPath(path).relative_to("examples/configs").parts[0] for path in configs
                          if PurePosixPath(path).parent.as_posix() != "examples/configs"})
-    lines = [
-        (f"Browse {len(configs)} tracked YAML configurations from the {label} {config['name']} source snapshot."
-         if configs else f"Browse {len(other_samples)} linked source examples from the {label} {config['name']} snapshot."),
-        "Pages and downloads keep the selected version and source commit. Examples may need local services, credentials, or certificates; their presence here does not imply they were run.",
-        "", "## Start with these tasks", "",
-    ]
+    lines = ["Explore examples by task, installation layout, and configuration role."]
+    if featured:
+        lines.extend(["", "## Start with these tasks", ""])
     for path, body in featured:
-        details = example_metadata(product, path, body, descriptions)
-        lines.append(f"- [{details['task']}]({site_url(product, version, output_paths[path])}) — {details['summary']}")
-    if not featured:
-        lines.append("Choose a category below to browse every published YAML configuration." if configs
-                     else "Browse the linked source examples below.")
+        details = example_metadata(product, path, body, descriptions, version)
+        label_text = details["task"] or details["title"]
+        summary_text = f" — {details['summary']}" if details["summary"] else ""
+        lines.append(f"- [{label_text}]({site_url(product, version, output_paths[path])}){summary_text}")
     if configs:
         if any(PurePosixPath(path).parent.as_posix() == "examples/configs" for path in configs):
             lines.extend(["", "## General {#general}", "",
                           f"[Browse general configurations]({site_url(product, version, group_pages['examples/configs'])}). The complete catalog also links to specialized categories."])
         lines.extend(["", "## Browse all configurations", ""])
-    elif other_samples:
-        lines.extend(["", "## Linked source examples", ""])
+    nonconfig_roots = sorted(group for group in group_pages
+                             if PurePosixPath(group).parent.as_posix() == "examples"
+                             and group != "examples/configs")
+    if nonconfig_roots:
+        lines.extend(["", "## Related source examples", ""])
+        for group in nonconfig_roots:
+            group_meta = example_group_metadata(product, group, version)
+            group_title = group_meta.get("title") or humanize_example_stem(group)
+            group_summary = f" — {group_meta['summary']}" if group_meta.get("summary") else ""
+            lines.append(f"- [{group_title}]({site_url(product, version, group_pages[group])}){group_summary}")
     if configs:
         lines.append(f"- [All configuration categories]({site_url(product, version, group_pages['examples/configs'])})")
         for category in categories:
             group = f"examples/configs/{category}"
             title = category.replace("-", " ").replace("_", " ").title()
             lines.append(f"- [{title}]({site_url(product, version, group_pages[group])})")
-    if other_samples:
-        if configs:
-            lines.extend(["", "## Other linked source examples", ""])
-        lines.extend(
-            f"- [{PurePosixPath(path).relative_to('examples').as_posix()}]("
-            f"{site_url(product, version, output_paths[path])})" for path, _ in other_samples
-        )
-    summary = (f"Browse {len(configs)} tracked YAML configurations for {config['name']}, organized by task and setup needs."
-               if configs else f"Browse {len(other_samples)} linked source examples for {config['name']}, with pages pinned to the selected source snapshot.")
+    loose_samples = [(path, body) for path, body in other_samples
+                     if PurePosixPath(path).parent.as_posix() == "examples"]
+    if loose_samples:
+        lines.extend(["", "## Additional source files", ""])
+        for path, body in loose_samples:
+            details = example_metadata(product, path, body, descriptions, version)
+            label_text = details["task"] or details["title"]
+            summary_text = f" — {details['summary']}" if details["summary"] else ""
+            lines.append(f"- [{label_text}]({site_url(product, version, output_paths[path])}){summary_text}")
+    summary = (f"Explore configuration examples for {config['name']}, organized around common tasks and setup needs."
+               if configs else f"Explore {config['name']} installation and gateway configuration examples.")
     page = {"title": "Examples", "source_path": index_source, "content_path": "examples/_index.md",
             "description": summary, "summary": summary, "order": 20}
     metadata = example_index_metadata(context, page)
-    metadata.update({"example_catalog": True, "example_count": len(configs)})
+    metadata["example_catalog"] = True
     return write_example_index(context, page, metadata, lines)
 
 
-def write_example_category_indexes(context: ExampleContext, configs: dict[str, bytes],
-                                   output_paths: dict[str, str], group_pages: dict[str, str]) -> list[dict]:
+def write_example_group_indexes(context: ExampleContext, samples: list[tuple[str, bytes]],
+                                configs: dict[str, bytes], output_paths: dict[str, str],
+                                group_pages: dict[str, str]) -> list[dict]:
     product, version, config = context.product, context.version, context.config
     descriptions = context.descriptions
+    authored_groups = authored_example_groups(product, version)
     output = []
     for group in sorted(group_pages):
-        group_files = [(path, body) for path, body in sorted(configs.items())
-                       if PurePosixPath(path).parent.as_posix() == group]
+        if group.startswith("examples/configs"):
+            group_files = [(path, body) for path, body in sorted(samples)
+                           if PurePosixPath(path).parent.as_posix() == group]
+        elif group in authored_groups:
+            group_files = [(path, body) for path, body in sorted(samples)
+                           if nearest_authored_example_group(path, authored_groups) == group]
+        else:
+            group_files = [(path, body) for path, body in sorted(samples)
+                           if PurePosixPath(path).parent.as_posix() == group
+                           and nearest_authored_example_group(path, authored_groups) is None]
         children = sorted(child for child in group_pages
                           if PurePosixPath(child).parent.as_posix() == group)
-        title = "All configurations" if group == "examples/configs" else PurePosixPath(group).name.replace("-", " ").replace("_", " ").title()
-        lines = [f"Configurations in {title if group != 'examples/configs' else config['name']}.", ""]
+        group_meta = example_group_metadata(product, group, version)
+        title = "All configurations" if group == "examples/configs" else (
+            group_meta.get("title") or humanize_example_stem(group)
+        )
+        summary = group_meta.get("summary") or (
+            f"Configuration examples for {config['name']}." if group.startswith("examples/configs/")
+            else f"Source examples for {title}."
+        )
+        lines = [summary, ""]
+        if group_meta.get("related_guides"):
+            guide_links = []
+            for guide in group_meta["related_guides"]:
+                href = example_related_guide_href(context, guide) if isinstance(guide, dict) else None
+                if href and guide.get("label"):
+                    guide_links.append(f"[{guide['label']}]({href})")
+            if guide_links:
+                lines.extend(["## Guides", "", *[f"- {link}" for link in guide_links], ""])
         if children:
-            lines.extend(["## Subcategories", ""])
+            lines.extend(["## Related groups", ""])
             for child in children:
-                child_title = PurePosixPath(child).name.replace("-", " ").replace("_", " ").title()
-                lines.append(f"- [{child_title}]({site_url(product, version, group_pages[child])})")
+                child_meta = example_group_metadata(product, child, version)
+                child_title = child_meta.get("title") or humanize_example_stem(child)
+                child_summary = f" — {child_meta['summary']}" if child_meta.get("summary") else ""
+                lines.append(f"- [{child_title}]({site_url(product, version, group_pages[child])}){child_summary}")
             lines.append("")
         if group_files:
-            lines.extend(["## Configurations", ""])
+            lines.extend(["## Files", ""])
             for path, body in group_files:
-                details = example_metadata(product, path, body, descriptions)
-                lines.append(f"- [{details['title']}]({site_url(product, version, output_paths[path])}) — {details['summary']}")
-        category = "configurations" if group == "examples/configs" else PurePosixPath(group).name
+                details = example_metadata(product, path, body, descriptions, version)
+                label_text = details["task"] or details["title"]
+                detail_summary = f" — {details['summary']}" if details["summary"] else ""
+                lines.append(f"- [{label_text}]({site_url(product, version, output_paths[path])}){detail_summary}")
+        category = "configurations" if group == "examples/configs" else "examples"
         output_path = group_pages[group]
-        subtree_count = sum(path.startswith(group + "/") for path in configs)
-        description = f"{subtree_count} configurations in {title} for {config['name']}."
-        summary = f"{subtree_count} version-pinned configuration pages."
         page = {"title": title, "source_path": group, "content_path": output_path,
-                "description": description, "summary": summary, "order": 21}
+                "description": summary, "summary": summary, "order": 21}
         metadata = example_index_metadata(context, page)
         metadata["example_catalog_category"] = category
+        if group != "examples/configs":
+            metadata["example_catalog_group"] = True
         output.append(write_example_index(context, page, metadata, lines))
     return output
 
@@ -928,19 +1214,20 @@ def write_example_pages(context: ExampleContext, examples: dict[str, bytes], dir
     samples = [(path, content) for path, content in sorted(examples.items()) if path != readme_path]
     configs = {path: body for path, body in samples
                if path.startswith("examples/configs/") and PurePosixPath(path).suffix.lower() in {".yaml", ".yml"}}
-    group_pages = {group: f"{group}/_index.md" for group in example_config_groups(configs)}
-    output_paths = example_source_mapping(examples, directories)
+    group_paths = example_group_paths(examples, directories, configs, product=product, version=context.version)
+    group_pages = {group: f"{group}/_index.md" for group in group_paths}
+    output_paths = example_source_mapping(examples, directories, product=product, version=context.version)
     output_paths.update(group_pages)
     output = [
         write_example_page(context, path, body, output_paths[path], order,
-                           example_metadata(product, path, body, context.descriptions) if path in configs else None)
+                           example_metadata(product, path, body, context.descriptions, context.version))
         for order, (path, body) in enumerate(samples, start=1000)
     ]
     output.append(write_example_catalog_index(
         context, samples, configs, output_paths, group_pages,
     ))
-    output.extend(write_example_category_indexes(
-        context, configs, output_paths, group_pages,
+    output.extend(write_example_group_indexes(
+        context, samples, configs, output_paths, group_pages,
     ))
     return output
 
@@ -952,12 +1239,38 @@ def check_curated_example_paths() -> None:
         config = products[product]
         release = next(item for item in config["releases"] if item["version"] == config["default"])
         known = repo_paths(SOURCES / product, release["sha"], working=False)
-        missing = set(entries) - known
+        missing = {path for path in entries if path != "_groups" and path not in known}
         assert not missing, f"curated {product} examples are absent from {release['version']}: {sorted(missing)}"
+        versions = {item["version"]: item["sha"] for item in config["releases"]}
+        versions["dev"] = config.get("development", {}).get("sha", "")
+        group_entries = entries.get("_groups", {})
+        for group_path, metadata in group_entries.items():
+            assert group_path.startswith("examples/") and not PurePosixPath(group_path).suffix, (
+                f"curated {product} group must be an example directory: {group_path}"
+            )
+            assert any(path.startswith(group_path + "/") for path in known), (
+                f"curated {product} group is absent from {release['version']}: {group_path}"
+            )
+            versioned = metadata.get("versions", {}) if isinstance(metadata, dict) else {}
+            for version in versioned:
+                assert version in versions, f"curated {product} metadata names unknown version: {version}"
+                if versions[version]:
+                    paths = known if version == release["version"] else repo_paths(SOURCES / product, versions[version], working=False)
+                    assert any(path.startswith(group_path + "/") for path in paths), (
+                        f"curated {product} group is absent from {version}: {group_path}"
+                    )
+        for path, metadata in entries.items():
+            if path == "_groups" or not isinstance(metadata, dict):
+                continue
+            for version in metadata.get("versions", {}):
+                assert version in versions, f"curated {product} metadata names unknown version: {version}"
+                if versions[version]:
+                    paths = known if version == release["version"] else repo_paths(SOURCES / product, versions[version], working=False)
+                    assert path in paths, f"curated {product} example is absent from {version}: {path}"
     tls = example_metadata(
         "praxis", "examples/configs/protocols/tls-termination.yaml", b"", {},
     )
-    assert tls["featured"] and any("does not include" in item for item in tls["prerequisites"])
+    assert tls["featured"] and any("mkcert before starting" in item for item in tls["prerequisites"])
 
 
 def map_product_doc(config: dict, source_path: str) -> str | None:
@@ -1552,16 +1865,48 @@ def check_example_catalog_adapter() -> None:
     sample_path = "examples/configs/traffic-management/basic-reverse-proxy.yaml"
     root_config_path = "examples/configs/a2a-agent-card-routing.yaml"
     tls_path = "examples/configs/protocols/tls-termination.yaml"
+    grid_path = "examples/helm/hub-site/values/site-praxis-gateway.yaml"
+    grid_readme = "examples/helm/hub-site/README.md"
+    grid_guide = "docs/installation/existing-clusters.md"
+    grid_sha = "fce66e6e083dbf8aed0142fb629c51aeb57f0565"
     raw_config = b"listener:\r\n  address: 127.0.0.1:8080\r\n"
     details = example_metadata("praxis", sample_path, raw_config, {})
     assert details["category"] == "practical" and details["featured"]
-    grid_context = ExampleContext("grid", "v0.2.1", "v0.2.1", "0123456789abcdef0123456789abcdef01234567",
-                                  {"name": "Praxis Grid"}, SOURCES / "grid", {}, set(),
-                                  Path("/tmp"), False, "", "")
-    _, grid_summary, _, _ = example_page_description(
-        grid_context, "examples/helm/site/values.yaml", b"value: true\n", None,
+    grid_config = {
+        "name": "Praxis Grid", "repo": "https://github.com/praxis-proxy/grid",
+        "issues": "https://github.com/praxis-proxy/grid/issues/new", "default": "v0.3.2",
+        "content_root": "docs", "exclude": [], "releases": [{"version": "v0.3.2", "tag": "v0.3.2"}],
+    }
+    grid_bytes = (b"# Provider gateway on site-a. It admits only the hub.\n"
+                  b"praxisConfig:\n  render:\n    peerTrust:\n      digest: <hub leaf digest>\n"
+                  b"    backends:\n      local:\n        endpoint: 10.96.0.20:8000\n")
+    grid_details = example_metadata("grid", grid_path, grid_bytes, {}, "v0.3.2")
+    assert grid_details["title"] == "Provider gateway for the site cluster"
+    assert "local model service" in grid_details["summary"]
+    assert grid_details["category"] == "companion"
+    older_details = example_metadata("grid", grid_path, b"values: {}\n", {}, "v0.2.1")
+    assert older_details["summary"] == "" and not older_details["prerequisites"]
+    assert older_details["title"] != grid_details["title"]
+    grid_known = {grid_path, grid_readme, grid_guide}
+    grid_context = ExampleContext(
+        "grid", "v0.3.2", "v0.3.2", grid_sha, grid_config, SOURCES / "grid", {},
+        grid_known, Path("/tmp"), False, "", "",
     )
-    assert "helm/site/values.yaml" in grid_summary
+    _, grid_summary, grid_intro, _ = example_page_description(
+        grid_context, grid_path, grid_bytes, grid_details,
+    )
+    assert "Helm values for the provider gateway" in grid_summary
+    assert "Replace peerTrust.digest" in grid_intro
+    assert "/grid/v0.3.2/installation/existing-clusters/" in grid_intro
+    assert f"/blob/{grid_sha}/{grid_readme}" in grid_intro
+    grid_readme_descriptions = example_readme_descriptions(
+        SOURCES / "grid", grid_sha, working=False,
+        known_paths=repo_paths(SOURCES / "grid", grid_sha, working=False),
+    )
+    assert "serves grid peers over mTLS" in grid_readme_descriptions["examples/helm/praxis-gateway/render-provider.yaml"]["summary"]
+    assert "AGN Operator for the east consumer site" in grid_readme_descriptions[
+        "examples/helm/existing-clusters/dedicated-edge/values/east-consumer-operator.yaml"
+    ]["summary"]
     assert example_source_mapping({sample_path: raw_config}, set())["examples/configs"] == "examples/configs/_index.md"
     fixture = example_metadata("ai", "examples/configs/openai/responses/agentic-loop-fixture.yaml", b"fixture: true\n", {})
     assert fixture["category"] == "fixture"
@@ -1604,10 +1949,29 @@ def check_example_catalog_adapter() -> None:
             assert "A2A Agent Card Routing" in all_configs.read_text(encoding="utf-8")
             catalog_page = tmp / "docs/praxis/v0.7.2/examples/_index.md"
             assert "## General {#general}" in catalog_page.read_text(encoding="utf-8")
-            assert "3 configurations in All configurations" in all_configs.read_text(encoding="utf-8")
-            assert "1 configurations in Traffic Management" in category.read_text(encoding="utf-8")
+            assert "## Files" in all_configs.read_text(encoding="utf-8")
+            assert "## Files" in category.read_text(encoding="utf-8")
             tls_text = tls_page.read_text(encoding="utf-8")
-            assert "does not include them" in tls_text and "Companion resources" not in tls_text
+            assert "with mkcert before starting" in tls_text and "Companion resources" not in tls_text
+
+            grid_context = ExampleContext(
+                "grid", "v0.3.2", "v0.3.2", grid_sha, grid_config, SOURCES / "grid", {},
+                grid_known, tmp / "grid-static", False, "", "",
+            )
+            write_example_pages(grid_context, {grid_path: grid_bytes}, set())
+            grid_page = tmp / "docs/grid/v0.3.2" / example_content_path(grid_path)
+            grid_page_text = grid_page.read_text(encoding="utf-8")
+            grid_catalog = (tmp / "docs/grid/v0.3.2/examples/_index.md").read_text(encoding="utf-8")
+            grid_group = (tmp / "docs/grid/v0.3.2/examples/helm/hub-site/_index.md").read_text(encoding="utf-8")
+            grid_download = tmp / "grid-static/grid/v0.3.2/_assets" / grid_path
+            assert grid_download.read_bytes() == grid_bytes
+            assert grid_sha in grid_page_text and "Related guide" in grid_page_text
+            assert "Start with these tasks" not in grid_catalog
+            assert "Helm" in grid_catalog
+            assert "Hub and site installation" in grid_group
+            assert "Configure the site provider gateway" in grid_group
+            assert "Source example file" not in grid_page_text
+            assert "The example has not been run here" not in grid_page_text
     finally:
         DOCS_OUT = original_docs_out
     check_curated_example_paths()
@@ -2419,12 +2783,12 @@ def prepare(mode: str) -> None:
                 selected_source, extracted, repo=repo, sha=sha, working=False, known_paths=known_paths,
             )
             examples.update(tracked_example_configs(repo, sha, working=False))
-            mapping.update(example_source_mapping(examples, example_dirs))
+            mapping.update(example_source_mapping(examples, example_dirs, product=product, version=version))
             context = ExampleContext(product, version, release["label"], sha, config, repo,
                                      example_descriptions, known_paths, STATIC_OUT, False, "", "")
             copy_extra_assets(context)
             example_coverage[(product, version)] = (
-                sha, {path: example_metadata(product, path, body, example_descriptions)
+                sha, {path: example_metadata(product, path, body, example_descriptions, version)
                       for path, body in examples.items()
                       if path.startswith("examples/configs/") and PurePosixPath(path).suffix.lower() in {".yaml", ".yml"}},
             )
@@ -2522,12 +2886,12 @@ def prepare(mode: str) -> None:
             source_files, dev_source, repo=repo, sha=dev_sha, working=dev_working, known_paths=known_paths,
         )
         examples.update(tracked_example_configs(repo, dev_sha, working=dev_working))
-        mapping.update(example_source_mapping(examples, example_dirs))
+        mapping.update(example_source_mapping(examples, example_dirs, product=product, version="dev"))
         context = ExampleContext(product, "dev", dev_label, dev_sha, config, repo,
                                  example_descriptions, known_paths, STATIC_OUT, dev_working, dev_status, edit_branch)
         copy_extra_assets(context)
         example_coverage[(product, "dev")] = (
-            dev_sha, {path: example_metadata(product, path, body, example_descriptions)
+            dev_sha, {path: example_metadata(product, path, body, example_descriptions, "dev")
                       for path, body in examples.items()
                       if path.startswith("examples/configs/") and PurePosixPath(path).suffix.lower() in {".yaml", ".yml"}},
         )

@@ -732,7 +732,7 @@
         },
         {
           "title": "Build and run this version",
-          "summary": "Follow this snapshot’s source-build quickstart.",
+          "summary": "Build this version from source and send a request through its configured backend.",
           "source": "docs/quickstart.md",
           "non_default_only": true,
           "source_fallbacks": [
@@ -2372,7 +2372,7 @@
         },
         {
           "title": "Build and send your first request",
-          "summary": "Follow this snapshot’s source-build quickstart.",
+          "summary": "Build this version from source, then send a request using the matching setup guide.",
           "source": "docs/quickstart.md",
           "non_default_only": true,
           "source_fallbacks": [
@@ -2959,6 +2959,13 @@
           "order": 30,
           "navigation_section": "reference"
         },
+        "docs/architecture/signals-scaling.md": {
+          "reader_need": "How-to",
+          "topic": "Observability",
+          "order": 50,
+          "summary": "Plan cross-site signals-listener capacity using the release-specific polling and connection model.",
+          "navigation_section": "operate"
+        },
         "docs/conventions.md": {
           "reader_need": "Explanation",
           "topic": "Development",
@@ -3068,6 +3075,104 @@
             "docs/architecture/overview.md"
           ],
           "navigation_section": "understand"
+        },
+        "docs/architecture/signed-gossip-trust.md": {
+          "reader_need": "Explanation",
+          "topic": "Security",
+          "order": 30,
+          "summary": "Explains how Grid signs and verifies site and provider state exchanged between trusted peers.",
+          "navigation_section": "understand"
+        },
+        "docs/developing/README.md": {
+          "reader_need": "Overview",
+          "topic": "Development",
+          "order": 10,
+          "summary": "Development and validation guidance for Grid contributors, including workspace layout and verification.",
+          "navigation_section": "extend"
+        },
+        "docs/developing/ci-kind-e2e.md": {
+          "reader_need": "How-to",
+          "topic": "Development",
+          "order": 20,
+          "summary": "Review the CI tiers and Kind end-to-end scenarios used to validate Grid integrations.",
+          "navigation_section": "extend"
+        },
+        "docs/developing/release.md": {
+          "reader_need": "How-to",
+          "topic": "Development",
+          "order": 60,
+          "summary": "Build, validate, and publish Grid releases using the repository release process.",
+          "navigation_section": "extend"
+        },
+        "docs/getting-started/README.md": {
+          "reader_need": "Overview",
+          "topic": "Installation",
+          "order": 10,
+          "summary": "Follow the first-deployment path from installation through provider setup.",
+          "navigation_section": "start"
+        },
+        "docs/getting-started/quickstart.md": {
+          "reader_need": "Tutorial",
+          "topic": "Installation",
+          "order": 20,
+          "summary": "Create a two-site Grid on Kind and send a simulator-backed request through the network path.",
+          "navigation_section": "start"
+        },
+        "docs/operations/adding-provider.md": {
+          "reader_need": "How-to",
+          "topic": "Operations",
+          "order": 10,
+          "summary": "Add in-cluster, existing-service, or external providers to a running Grid installation.",
+          "navigation_section": "configure"
+        },
+        "docs/operations/opentelemetry.md": {
+          "reader_need": "How-to",
+          "topic": "Observability",
+          "order": 40,
+          "summary": "Configure OTLP/gRPC traces for Grid gateways and understand the routing-state boundary.",
+          "navigation_section": "operate"
+        },
+        "docs/operations/operations.md": {
+          "reader_need": "How-to",
+          "topic": "Operations",
+          "order": 20,
+          "summary": "Plan Grid deployment, network formation, site lifecycle, routing configuration, security, and observability.",
+          "navigation_section": "operate"
+        },
+        "docs/operations/provider-draining.md": {
+          "reader_need": "How-to",
+          "topic": "Operations",
+          "order": 30,
+          "summary": "Drain a provider before maintenance with the optional traffic policy field.",
+          "navigation_section": "operate"
+        },
+        "docs/operations/signals-scaling.md": {
+          "reader_need": "How-to",
+          "topic": "Observability",
+          "order": 50,
+          "summary": "Plan signals-listener connections and polling intervals as a Grid grows.",
+          "navigation_section": "operate"
+        },
+        "docs/reference/consumer-config.md": {
+          "reader_need": "Reference",
+          "topic": "Configuration",
+          "order": 10,
+          "summary": "Reference the operator-generated consumer ConfigMap and its opt-in GatewayRef setting.",
+          "navigation_section": "reference"
+        },
+        "docs/reference/crds.md": {
+          "reader_need": "Reference",
+          "topic": "API Reference",
+          "order": 20,
+          "summary": "Look up Grid custom resource definitions and their API fields.",
+          "navigation_section": "reference"
+        },
+        "docs/reference/metrics.md": {
+          "reader_need": "Reference",
+          "topic": "Observability",
+          "order": 60,
+          "summary": "Find Grid operator, gateway, and overlay-sync metrics and where to scrape them.",
+          "navigation_section": "reference"
         }
       },
       "overview": "docs/README.md",
@@ -3078,6 +3183,15 @@
           "source": "docs/technical-preview-scope.md"
         },
         {
+          "title": "Run the two-site Kind quickstart",
+          "summary": "Create a small evaluation network and identify the site serving a request.",
+          "source": "docs/getting-started/quickstart.md",
+          "versions": [
+            "dev"
+          ],
+          "optional_in_preview": true
+        },
+        {
           "title": "Install on existing clusters",
           "summary": "Follow the release-specific Kubernetes procedure.",
           "source": "docs/installation/existing-clusters.md"
@@ -3085,7 +3199,10 @@
         {
           "title": "Add an inference provider",
           "summary": "Discover and configure a backend.",
-          "source": "docs/adding-provider.md"
+          "source": "docs/operations/adding-provider.md",
+          "source_fallbacks": [
+            "docs/adding-provider.md"
+          ]
         }
       ]
     }

@@ -8,7 +8,7 @@
     </div>
     {{ partial "mx/page-head.html" (dict "page" .) }}
     {{- $toc := .TableOfContents -}}
-    {{- if and (not .Params.notoc) $toc (ne $toc `<nav id="TableOfContents"></nav>`) }}
+    {{- if and (not .Params.notoc) $toc (in $toc "href=") }}
     <details class="docs-mobile-toc">
       <summary>On this page</summary>
       {{ $toc }}

@@ -47,7 +47,7 @@
   {
     "id": "gateway-tasks",
     "title": "Add gateway behavior",
-    "summary": "Choose a task, follow its guide, then use the filter reference for exact settings. External services and optional builds may be required.",
+    "summary": "Choose a gateway behavior, then check its guide for the required services, credentials, and build features.",
     "cards": [
       {
         "title": "Route models and providers",

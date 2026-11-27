@@ -8,28 +8,37 @@ const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '..');
 const base = process.env.QA_BASE_URL || 'http://127.0.0.1:18131';
 const output = process.env.QA_OUTPUT || path.join(root, 'output/playwright/impeccable-examples');
+const publicRoot = path.resolve(process.env.QA_PUBLIC_ROOT || path.join(root, 'public'));
 const sources = JSON.parse(fs.readFileSync(path.join(root, '.cache/docs-data/docs_sources.json')));
 const defaults = JSON.parse(fs.readFileSync(path.join(root, 'data/docs_versions.json'))).products;
+const coreVersion = defaults.praxis.default;
+const aiVersion = defaults.ai.default;
 const route = (product, version, source) => {
   const entry = sources.find(x => x.product === product && x.version === version && x.source_path === source);
   assert(entry, `Missing source mapping: ${product}/${version}/${source}`);
   return entry.url;
 };
 const pages = [
+  ['gateway-product', '/gateway/', null],
+  ['policy-product', '/policy/', null],
   ['examples-hub', '/examples/', null],
   ['docs-hub', '/docs/', null],
   ['start-hub', '/start/', null],
-  ['core-catalog', '/praxis/v0.7.2/examples/', ['praxis', 'v0.7.2']],
-  ['core-operations', route('praxis', 'v0.7.2', 'examples/configs/operations'), ['praxis', 'v0.7.2']],
-  ['core-hot-reload', route('praxis', 'v0.7.2', 'examples/configs/operations/hot-reload.yaml'), ['praxis', 'v0.7.2']],
-  ['ai-flat-example', route('ai', 'v0.4.1', 'examples/configs/token-rate-limit.yaml'), ['ai', 'v0.4.1']],
-  ['ai-responses-category', route('ai', 'v0.4.1', 'examples/configs/openai/responses'), ['ai', 'v0.4.1']],
-  ['ai-responses-example', route('ai', 'v0.4.1', 'examples/configs/openai/responses/responses-proxy.yaml'), ['ai', 'v0.4.1']],
+  ['core-catalog', `/praxis/${coreVersion}/examples/`, ['praxis', coreVersion]],
+  ['core-operations', route('praxis', coreVersion, 'examples/configs/operations'), ['praxis', coreVersion]],
+  ['core-hot-reload', route('praxis', coreVersion, 'examples/configs/operations/hot-reload.yaml'), ['praxis', coreVersion]],
+  ['ai-flat-example', route('ai', aiVersion, 'examples/configs/token-rate-limit.yaml'), ['ai', aiVersion]],
+  ['ai-responses-category', route('ai', aiVersion, 'examples/configs/openai/responses'), ['ai', aiVersion]],
+  ['ai-responses-example', route('ai', aiVersion, 'examples/configs/openai/responses/responses-proxy.yaml'), ['ai', aiVersion]],
+  ['ai-v041-archive', route('ai', 'v0.4.1', 'examples/configs/openai/responses/responses-proxy.yaml'), ['ai', 'v0.4.1']],
   ['core-v071-archive', route('praxis', 'v0.7.1', 'examples/configs/operations/container-default.yaml'), ['praxis', 'v0.7.1']],
   ['core-dev-example', route('praxis', 'dev', 'examples/configs/operations/hot-reload.yaml'), ['praxis', 'dev']],
+  ['grid-provider-values', route('grid', defaults.grid.default, 'examples/helm/hub-site/values/site-praxis-gateway.yaml'), ['grid', defaults.grid.default]],
+  ['grid-v022-render-provider', route('grid', 'v0.2.2', 'examples/helm/praxis-gateway/render-provider.yaml'), ['grid', 'v0.2.2']],
+  ['grid-dev-render-provider', route('grid', 'dev', 'examples/helm/praxis-gateway/render-provider.yaml'), ['grid', 'dev']],
 ];
-const captured = new Set(['examples-hub', 'core-catalog', 'core-operations', 'core-hot-reload', 'ai-flat-example', 'ai-responses-example', 'core-v071-archive']);
-const axePages = new Set(['examples-hub', 'core-catalog', 'core-hot-reload', 'ai-responses-example', 'core-v071-archive']);
+const captured = new Set(['gateway-product', 'policy-product', 'examples-hub', 'core-catalog', 'core-operations', 'core-hot-reload', 'ai-flat-example', 'ai-responses-example', 'core-v071-archive', 'grid-provider-values', 'grid-v022-render-provider', 'grid-dev-render-provider']);
+const axePages = new Set(['gateway-product', 'policy-product', 'examples-hub', 'core-catalog', 'core-hot-reload', 'ai-responses-example', 'core-v071-archive', 'grid-provider-values', 'grid-v022-render-provider', 'grid-dev-render-provider']);
 const report = { base, pages: [], axe: [], redirects: [], interactions: [], screenshots: [], failures: [], failure: null };
 let browser;
 const attempt = async (label, work) => {
@@ -44,7 +53,10 @@ const attempt = async (label, work) => {
       viewport: { width, height: width === 390 ? 844 : 1000 },
       isMobile: width === 390, hasTouch: width === 390, reducedMotion: 'reduce',
     });
-    await context.addInitScript(value => localStorage.setItem('td-color-theme', value), theme);
+    await context.addInitScript(value => {
+      if (location.origin === 'null') return;
+      try { localStorage.setItem('td-color-theme', value); } catch {}
+    }, theme);
     const page = await context.newPage();
     page.on('pageerror', error => report.pageErrors = [...(report.pageErrors || []), error.message]);
     try {
@@ -95,6 +107,32 @@ const attempt = async (label, work) => {
             guidePromos: [...document.querySelectorAll('header a[href*="visual-guides"],main a[href*="visual-guides"],footer a[href*="visual-guides"]')].map(a => new URL(a.href).pathname),
           };
         });
+        if (name === 'grid-provider-values') {
+          const mainText = await page.locator('main').innerText();
+          assert.match(mainText, /Provider gateway for the site cluster/i, 'Grid values page title');
+          assert.match(mainText, /local model service/i, 'Grid values page explains the backend');
+          assert.match(mainText, /peerTrust\.digest/i, 'Grid values page identifies the certificate digest input');
+          assert.match(mainText, /backends\.local\.endpoint/i, 'Grid values page identifies the backend address input');
+          const installGuide = page.locator('main a').filter({ hasText: 'Install Grid on existing clusters' });
+          assert.equal(await installGuide.getAttribute('href'), `/${product[0]}/${product[1]}/installation/existing-clusters/`, 'Grid install guide link stays in the selected release');
+          const walkthrough = page.locator('main a').filter({ hasText: 'Hub and site Helm walkthrough' });
+          const sourceSha = defaults.grid.releases.find(r => r.version === product[1])?.sha;
+          assert(sourceSha, `Grid source revision exists for ${product[1]}`);
+          assert((await walkthrough.getAttribute('href')).includes(`/blob/${sourceSha}/examples/helm/hub-site/README.md`), 'Grid walkthrough link points at the selected source revision');
+          const downloadHref = await page.locator('main a[href*="/_assets/examples/helm/hub-site/values/site-praxis-gateway.yaml"]').getAttribute('href');
+          const downloaded = await context.request.get(new URL(downloadHref, base).href);
+          assert.equal(downloaded.status(), 200, 'Grid values download status');
+          const diskCopy = path.join(root, '.cache/docs-static/grid', product[1], '_assets/examples/helm/hub-site/values/site-praxis-gateway.yaml');
+          assert.deepEqual(await downloaded.body(), fs.readFileSync(diskCopy), 'Grid values download matches the selected source bytes');
+          report.interactions.push({ page: name, installGuide: await installGuide.getAttribute('href'), walkthrough: await walkthrough.getAttribute('href'), download: downloadHref });
+        }
+        if (name === 'grid-v022-render-provider' || name === 'grid-dev-render-provider') {
+          const mainText = await page.locator('main').innerText();
+          assert.match(mainText, /The chart writes praxis\.yaml/i, `${name} retains its version-specific README summary`);
+          assert.match(mainText, /serves grid peers over mTLS/i, `${name} explains the gateway role`);
+          assert.match(mainText, /forwards to one local backend/i, `${name} explains the local backend`);
+          assert.doesNotMatch(mainText, /Provider gateway for the site cluster/i, `${name} does not inherit v0.3.2-only metadata`);
+        }
         report.pages.push({ name, theme, width, ...state });
         if (width === 1440 || captured.has(name)) {
           const file = `${name}-${theme}-${width}.png`;
@@ -165,7 +203,7 @@ const attempt = async (label, work) => {
 
       if (theme === 'light' && width === 390) {
         await attempt('mobile keyboard', async () => {
-        await page.goto(new URL('/praxis/v0.7.2/examples/', base).href);
+        await page.goto(new URL(`/praxis/${coreVersion}/examples/`, base).href);
         await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement.getAttribute('href')), '#main-content', 'First keyboard stop is Skip to content');
         await page.locator('.praxis-navbar-toggle').focus();
@@ -191,13 +229,13 @@ const attempt = async (label, work) => {
           report.redirects.push({ route: `/${id}/latest/`, status: response.status(), landed: new URL(page.url()).pathname });
         }
         await page.goto(new URL('/examples/', base).href);
-        const coreCatalog = '/praxis/v0.7.2/examples/';
+        const coreCatalog = `/praxis/${coreVersion}/examples/`;
         await page.locator(`a[href="${coreCatalog}"]`).first().click();
         await page.waitForURL(url => new URL(url).pathname === coreCatalog);
-        const operations = route('praxis', 'v0.7.2', 'examples/configs/operations');
+        const operations = route('praxis', coreVersion, 'examples/configs/operations');
         await page.locator(`a[href="${operations}"]`).first().click();
         await page.waitForURL(url => new URL(url).pathname === operations);
-        const hotReload = route('praxis', 'v0.7.2', 'examples/configs/operations/hot-reload.yaml');
+        const hotReload = route('praxis', coreVersion, 'examples/configs/operations/hot-reload.yaml');
         await page.locator(`a[href="${hotReload}"]`).first().click();
         await page.waitForURL(url => new URL(url).pathname === hotReload);
         const versionSelect = page.locator('.docs-version-control select, #td-sidebar-menu .mx-version select');
@@ -206,9 +244,9 @@ const attempt = async (label, work) => {
         const archiveHotReload = route('praxis', 'v0.7.1', 'examples/configs/operations/hot-reload.yaml');
         await page.waitForURL(url => new URL(url).pathname === archiveHotReload);
         assert.equal(await versionSelect.evaluate(e => new URL(e.value, location.href).pathname), archiveHotReload, 'Version switch must preserve the example');
-        await pick(versionSelect, 'v0.7.2');
+        await pick(versionSelect, coreVersion);
         await page.waitForURL(url => new URL(url).pathname === hotReload);
-        const siblingHrefs = await page.locator('#td-section-nav a[href^="/praxis/v0.7.2/examples/configs/operations/"]').evaluateAll((links, current) => links.map(a => a.getAttribute('href')).filter(href => href !== current), hotReload);
+        const siblingHrefs = await page.locator(`#td-section-nav a[href^="/praxis/${coreVersion}/examples/configs/operations/"]`).evaluateAll((links, current) => links.map(a => a.getAttribute('href')).filter(href => href !== current), hotReload);
         assert(siblingHrefs.length > 0, 'Hot Reload should expose a version-matched sibling in the sidebar');
         await page.locator(`#td-section-nav a[href="${siblingHrefs[0]}"]`).click();
         await page.waitForURL(url => new URL(url).pathname === siblingHrefs[0]);
@@ -219,7 +257,7 @@ const attempt = async (label, work) => {
         const downloaded = await context.request.get(new URL(downloadPath, base).href);
         assert.equal(downloaded.status(), 200, 'Pinned example download status');
         const body = await downloaded.body();
-        assert.deepEqual(body, fs.readFileSync(path.join(root, 'public', new URL(downloadPath, base).pathname)), 'Served source bytes must match the generated file');
+        assert.deepEqual(body, fs.readFileSync(path.join(publicRoot, new URL(downloadPath, base).pathname)), 'Served source bytes must match the generated file');
         report.interactions.push({ journey: ['Examples hub', 'Core catalog', 'Operations', 'Hot Reload'], download: downloadPath, sha256: crypto.createHash('sha256').update(body).digest('hex') });
         });
       }

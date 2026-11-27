@@ -113,7 +113,7 @@ Each project's default release uses the curated sidebar in `data/docs_sidebar.js
 
 AI capability cards are curated in `data/ai_discovery.json` and resolved against each page’s snapshot. Development-specific targets point to upstream operator recipes; published releases use their own available guides. Missing current/default or Development targets fail the build. Archives omit unavailable cards. Sidebar grouping stays in `data/docs_navigation.json`; the AI Development SHA selects the merged operator guides independently of the release pointer.
 
-The global navigation opens Docs, Blog, and Community. Documentation pages pair native Project and Version controls; changing projects opens that project's default release, while changing versions preserves the page where available. Authored Praxis guides share the documentation sidebar with that release; project sidebars link to their versioned example catalogs. The cross-project `/examples/` directory remains available for discovery.
+The global navigation opens Docs, Blog, Proposals, and Community. Documentation pages pair native Project and Version controls; changing projects opens that project's default release, while changing versions preserves the page where available. Authored Praxis guides share the documentation sidebar with that release; project sidebars link to their versioned example catalogs. The cross-project `/examples/` directory remains available for discovery.
 
 `make check` includes adapter checks, presentation contracts, and internal links/fragments. Browser QA uses separately pinned tools, with no website npm dependency added:
 

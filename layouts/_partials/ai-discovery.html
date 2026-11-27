@@ -25,5 +25,5 @@
     </ul>
   </section>
   {{- end }}
-  <p class="docs-development-note">{{ if eq $version "dev" }}These operator recipes describe unreleased Development source. Each guide identifies its build, services, and compatibility limits.{{ else }}These links use this documentation snapshot. Complete new operator recipes are available in <a href="{{ "ai/dev/" | relURL }}">unreleased Development documentation</a>.{{ end }}</p>
+  <p class="docs-development-note">{{ if eq $version "dev" }}These guides describe unreleased Development source; each guide lists its build, services, and compatibility limits.{{ else }}More operator recipes are available in <a href="{{ "ai/dev/" | relURL }}">unreleased Development documentation</a>; check each guide’s build, services, and compatibility limits.{{ end }}</p>
 </div>

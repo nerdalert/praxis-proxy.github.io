@@ -1,11 +1,11 @@
 +++
 title = "Configuration examples"
-description = "Find configuration examples by project and task, with their prerequisites and source releases."
+description = "Browse examples by project and task, with prerequisites and links to related setup guides."
 type = "guides"
 layout = "single"
 +++
 
-Choose an example by project and task. Check its prerequisites and source revision before adapting it; integrations may need credentials or external services, and fixtures illustrate test cases rather than a first setup.
+Choose an example by project and task. Each page explains the file’s role and any verified prerequisites. Helm values and test fixtures are supporting materials; use their related guide or test context where shown.
 
 {{< examples-directory >}}
 
@@ -13,5 +13,3 @@ Choose an example by project and task. Check its prerequisites and source revisi
 
 - New to Praxis? Start with the [first proxy tutorial](../guides/first-proxy/).
 - Download the configuration and companion files together; check the matching reference before changing filter settings.
-
-The catalog records source coverage. Inclusion does not mean every external service integration has been executed here.

@@ -13,7 +13,7 @@
 <div class="td-toc" data-proofer-ignore>
 {{ if not .Params.notoc -}}
   {{ $toc := .TableOfContents -}}
-  {{ if and $toc (ne $toc `<nav id="TableOfContents"></nav>`) -}}
+  {{ if and $toc (in $toc "href=") -}}
     <div class="td-toc-title">
       <span class="td-toc-title__text">{{ i18n "toc_on_this_page" }}</span>
       <a class="td-toc-title__link" title="{{ i18n "toc_top_of_page" }}" href="#"></a>

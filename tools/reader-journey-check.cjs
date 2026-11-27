@@ -37,7 +37,7 @@ const report = { pages: [], axe: [], journeys: [] };
             navbarBottom: document.querySelector('.td-navbar').getBoundingClientRect().bottom,
             current: [...document.querySelectorAll('#td-section-nav a[aria-current="page"]')].map(a => a.pathname),
           }));
-          assert.deepEqual(state.globalLinks, ['Docs', 'Blog', 'Community']);
+          assert.deepEqual(state.globalLinks, ['Docs', 'Blog', 'Proposals', 'Community']);
           if (route !== 'docs/' && route !== '' && !route.startsWith('gateway/')) {
             // Default releases switch projects with the tabs; other releases keep the in-page selector.
             assert(state.project || state.activeTab, `Project context ${route}`);

@@ -476,14 +476,44 @@
      "id": "start",
      "label": "Get started",
      "items": [
-      "page:/grid|Project page",
-      "grid:docs/README.md|Overview",
-      "grid:docs/technical-preview-scope.md|Preview scope and limits",
-      "grid:docs/installation/README.md|Install Grid",
+      "page:/grid|Overview",
       "grid:docs/installation/existing-clusters.md|Install on existing clusters",
+      "page:/grid/evaluation|Evaluation and E2E guide",
+      "grid:docs/installation/README.md|Installation paths",
+      "grid:docs/technical-preview-scope.md|Preview scope and limits",
+      "grid:docs/README.md|Documentation index",
       "grid:docs/installation/aws.md|Install on AWS",
       "grid:docs/installation/enrollment.md|Enroll a site",
       "examples:grid|Configuration examples"
+     ]
+    },
+    {
+     "id": "networking",
+     "label": "Networking",
+     "items": [
+      "grid:docs/architecture/overview.md|Network architecture",
+      "grid:docs/architecture/enrollment.md|Site enrollment",
+      "grid:docs/architecture/external-ingress.md|External client ingress"
+     ]
+    },
+    {
+     "id": "routing",
+     "label": "Route traffic",
+     "items": [
+      "grid:docs/routing.md|Routing guide",
+      "grid:docs/site-selection.md|Cross-site selection",
+      "grid:docs/architecture/routing.md|Routing state and overlays",
+      "grid:docs/architecture/scoring.md|Provider scoring",
+      "grid:docs/architecture/prefix-affinity.md|Prefix affinity"
+     ]
+    },
+    {
+     "id": "security",
+     "label": "Security",
+     "items": [
+      "grid:docs/architecture/auth.md|Authentication and access",
+      "grid:docs/architecture/signed-gossip-trust.md|Signed gossip trust",
+      "grid:docs/fips.md|FIPS support"
      ]
     },
     {
@@ -491,30 +521,13 @@
      "label": "Operate",
      "items": [
       "grid:docs/adding-provider.md|Add an inference provider",
-      "grid:docs/routing.md|Routing guide",
-      "grid:docs/site-selection.md|Cross-site selection",
       "grid:docs/architecture/operations.md|Operations",
       "grid:docs/architecture/provider-draining.md|Drain a provider",
       "grid:docs/architecture/opentelemetry.md|OpenTelemetry",
-      "grid:docs/fips.md|FIPS support",
-      "grid:docs/installation/migration-0.3.x.md|Migrate CRD fields to 0.3"
-     ]
-    },
-    {
-     "id": "concepts",
-     "label": "Concepts",
-     "items": [
-      "grid:docs/architecture/overview.md|Architecture",
-      "grid:docs/architecture/routing.md|Routing and overlay",
-      "grid:docs/architecture/scoring.md|Provider scoring",
-      "grid:docs/architecture/prefix-affinity.md|Prefix affinity",
-      "grid:docs/architecture/enrollment.md|Enrollment",
-      "grid:docs/architecture/external-ingress.md|External client ingress",
-      "grid:docs/architecture/auth.md|Authentication and access",
-      "grid:docs/architecture/signed-gossip-trust.md|Signed gossip trust",
       "grid:docs/architecture/signals.md|Signal propagation",
-      "grid:docs/architecture/signals-scaling.md|Scaling the signals listener",
-      "grid:docs/architecture/polling-metrics.md|Polling load signals"
+      "grid:docs/architecture/signals-scaling.md|Scale the signals listener",
+      "grid:docs/architecture/polling-metrics.md|Poll cross-site load signals",
+      "grid:docs/installation/migration-0.3.x.md|Migrate to 0.3"
      ]
     },
     {
@@ -537,8 +550,7 @@
       "grid:docs/developing/conventions.md|Development conventions",
       "grid:docs/developing/forge.md|Forge tooling",
       "grid:docs/developing/type-design.md|Type design",
-      "grid:docs/developing/unicode-audit.md|Unicode audit",
-      "grid:docs/architecture/ci-kind-e2e.md|CI kind end-to-end",
+      "grid:docs/architecture/ci-kind-e2e.md|CI Kind end-to-end",
       "grid:docs/release.md|Release process"
      ]
     },

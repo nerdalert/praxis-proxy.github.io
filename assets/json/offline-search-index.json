@@ -27,9 +27,9 @@
         {{- $headings = $headings | append $heading -}}
       {{- end -}}
       {{- $body := $page.Plain | htmlUnescape -}}
-      {{- if $page.Params.example_category -}}
+      {{- if $page.Params.example_page -}}
         {{- $body = delimit ($page.Params.example_search | default (slice $page.Description)) " " -}}
-        {{- $headings = slice ($page.Params.example_task | default "Configuration example") ($page.Params.example_category | default "") -}}
+        {{- $headings = slice ($page.Params.example_task | default $page.Title) ($page.Params.example_category | default $page.Params.example_group | default "") -}}
       {{- else if or $page.Params.example_catalog $page.Params.example_catalog_category -}}
         {{- $body = $page.Description -}}
         {{- $headings = slice -}}

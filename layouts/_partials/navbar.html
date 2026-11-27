@@ -53,7 +53,7 @@
   <div class="mx-tabs">
     <ul class="mx-tabs__list" aria-label="Projects">
       {{- $tabTree := index hugo.Data.docs_sidebar.product_tree $currentProduct | default "gateway" -}}
-      {{- range $tab := slice (dict "id" "gateway" "dot" "ai" "label" "Gateway" "href" ("gateway/" | relURL)) (dict "id" "policy" "dot" "policy" "label" "Policy" "href" (printf "policy/%s/" (index $products "policy").default | relURL)) (dict "id" "grid" "dot" "grid" "label" "Grid" "href" (printf "grid/%s/" (index $products "grid").default | relURL)) -}}
+      {{- range $tab := slice (dict "id" "gateway" "dot" "ai" "label" "Gateway" "href" ("gateway/" | relURL)) (dict "id" "policy" "dot" "policy" "label" "Policy" "href" (printf "policy/%s/" (index $products "policy").default | relURL)) (dict "id" "grid" "dot" "grid" "label" "Grid" "href" ("grid/" | relURL)) -}}
         {{- $active := eq $tab.id $tabTree -}}
         <li><a class="mx-tab{{ if $active }} is-active{{ end }}" href="{{ $tab.href }}"{{ if $active }} aria-current="location"{{ end }}>
           <span class="mx-tab__dot mx-tab__dot--{{ $tab.dot }}" aria-hidden="true"></span>{{ $tab.label }}</a></li>

@@ -29,7 +29,7 @@
       "featured": true,
       "task": "Terminate TLS at the proxy",
       "summary": "Accept HTTPS connections and forward decrypted requests to an HTTP backend.",
-      "prerequisites": ["Praxis runtime", "Generate ./localhost+1.pem and ./localhost+1-key.pem with mkcert; the source snapshot does not include them", "An HTTP backend"],
+      "prerequisites": ["Praxis runtime", "Generate ./localhost+1.pem and ./localhost+1-key.pem with mkcert before starting the proxy", "An HTTP backend"],
       "outcome": "The listener accepts HTTPS and forwards the request to its configured upstream."
     },
     "examples/configs/traffic-management/rate-limiting.yaml": {
@@ -79,6 +79,271 @@
       "summary": "Apply token-aware rate limiting to inference requests and reconcile reported usage.",
       "prerequisites": ["Praxis AI runtime", "A compatible inference backend", "Provider credentials when required"],
       "outcome": "Requests reserve token budget before forwarding and reconcile it with reported usage."
+    }
+  },
+  "grid": {
+    "_groups": {
+      "examples/helm": {
+        "versions": {
+          "v0.3.2": {
+            "title": "Helm installations and gateway values",
+            "summary": "Helm examples for hub-and-site and existing-cluster installations, plus the Praxis gateway chart configuration modes."
+          }
+        }
+      },
+      "examples/helm/hub-site": {
+        "versions": {
+          "v0.3.2": {
+            "title": "Hub and site installation",
+            "summary": "A two-cluster Helm install for a hub and one site. The hub gateway routes to site backends listed in its Helm values; this example does not enable routing-overlay delivery or operator serving data.",
+            "related_guides": [
+              {"label": "Hub and site Helm walkthrough", "source": "examples/helm/hub-site/README.md"},
+              {"label": "Install Grid on existing clusters", "source": "docs/installation/existing-clusters.md"}
+            ]
+          }
+        }
+      },
+      "examples/helm/existing-clusters": {
+        "versions": {
+          "v0.3.2": {
+            "title": "Existing-cluster Helm installation",
+            "summary": "Inventory, scripts, and per-cluster Helm values for installing Grid on Kubernetes clusters you already operate.",
+            "related_guides": [
+              {"label": "Install Grid on existing clusters", "source": "docs/installation/existing-clusters.md"}
+            ]
+          }
+        }
+      },
+      "examples/helm/existing-clusters/combined-site": {
+        "versions": {
+          "v0.3.2": {
+            "title": "Combined sites topology",
+            "summary": "Per-site Helm values for clusters that host both request-routing and provider-serving components. Follow the topology guide for the required trust, authentication, and network-policy boundaries.",
+            "related_guides": [
+              {"label": "Combined sites topology guide", "source": "examples/helm/existing-clusters/combined-site/README.md"},
+              {"label": "Install Grid on existing clusters", "source": "docs/installation/existing-clusters.md"}
+            ]
+          }
+        }
+      },
+      "examples/helm/existing-clusters/dedicated-edge": {
+        "versions": {
+          "v0.3.2": {
+            "title": "Dedicated edge topology",
+            "summary": "Per-site Helm values for separating request entry clusters from clusters that host inference providers.",
+            "related_guides": [
+              {"label": "Dedicated edge topology guide", "source": "examples/helm/existing-clusters/dedicated-edge/README.md"},
+              {"label": "Install Grid on existing clusters", "source": "docs/installation/existing-clusters.md"}
+            ]
+          }
+        }
+      },
+      "examples/helm/praxis-gateway": {
+        "versions": {
+          "v0.3.2": {
+            "title": "Praxis gateway chart values",
+            "summary": "Helm values select a supplied Praxis configuration, chart-rendered configuration, or an operator-managed configuration. Use the enclosing README to choose a mode and configure its authentication and backend requirements."
+          }
+        }
+      }
+    },
+    "examples/helm/hub-site/values/hub-grid-enrollment.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Configure hub enrollment",
+          "task": "Install the enrollment service for the hub and sites",
+          "summary": "Helm values configure the Grid enrollment service in its own namespace. Set the enrollment host and invite network names for the participating sites.",
+          "category": "companion",
+          "group": "Hub and site installation"
+        }
+      }
+    },
+    "examples/helm/hub-site/values/hub-grid-operator.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Configure the hub Grid Operator",
+          "task": "Enable enrollment for the hub operator",
+          "summary": "Helm values run the Grid Operator in the hub cluster and configure hub-side enrollment through the in-cluster enrollment service.",
+          "category": "companion",
+          "group": "Hub and site installation"
+        }
+      }
+    },
+    "examples/helm/hub-site/values/hub-grid-site.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Declare the hub and site-a as peers",
+          "task": "Configure hub membership and peer discovery",
+          "summary": "GridNetwork and GridSite values identify the hub and list site-a as a peer.",
+          "category": "companion",
+          "group": "Hub and site installation"
+        }
+      }
+    },
+    "examples/helm/hub-site/values/hub-praxis-gateway.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Route hub requests to static site backends",
+          "task": "Configure the hub gateway's site backends",
+          "summary": "Helm values configure a gateway in the hub cluster. It selects from the site backends listed in its static chart configuration.",
+          "category": "companion",
+          "group": "Hub and site installation",
+          "prerequisites": ["Set the reachable gateway address for each site backend."],
+          "outcome": "Requests received by the hub gateway route to a configured site backend."
+        }
+      }
+    },
+    "examples/helm/hub-site/values/site-grid-operator.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Enroll site-a through the hub",
+          "task": "Configure the site-a Grid Operator",
+          "summary": "Helm values run the Grid Operator at site-a and point enrollment at the hub enrollment service.",
+          "category": "companion",
+          "group": "Hub and site installation"
+        }
+      }
+    },
+    "examples/helm/hub-site/values/site-grid-site.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Declare site-a and its hub peer",
+          "task": "Configure site-a membership and peer discovery",
+          "summary": "GridNetwork and GridSite values identify site-a and list the hub as its peer.",
+          "category": "companion",
+          "group": "Hub and site installation"
+        }
+      }
+    },
+    "examples/helm/hub-site/values/site-praxis-gateway.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Provider gateway for the site cluster",
+          "task": "Configure the site provider gateway",
+          "summary": "Helm values for the provider gateway in the hub-and-site installation. It accepts the hub’s pinned identity and forwards requests to a local model service.",
+          "category": "companion",
+          "group": "Hub and site installation",
+          "prerequisites": [
+            "Replace peerTrust.digest with the hub leaf certificate’s SHA-256 digest.",
+            "Replace the sample backends.local.endpoint address with the local model Service address."
+          ],
+          "outcome": "The site gateway accepts the pinned hub and sends its requests to the local model service.",
+          "related_guides": [
+            {"label": "Hub and site Helm walkthrough", "source": "examples/helm/hub-site/README.md"},
+            {"label": "Install Grid on existing clusters", "source": "docs/installation/existing-clusters.md"}
+          ]
+        }
+      }
+    },
+    "examples/helm/praxis-gateway/byo.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Run a supplied Praxis configuration",
+          "task": "Use an existing praxis.yaml with the gateway chart",
+          "summary": "Helm values make the chart mount your existing ConfigMap containing praxis.yaml. The chart does not manage ConfigMap changes; supported file watching applies routes and pipeline updates after the mount refreshes, while listener changes need a restart.",
+          "category": "companion",
+          "group": "Praxis gateway chart values",
+          "prerequisites": ["Create the ConfigMap from your praxis.yaml before installing the chart."],
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        }
+      }
+    },
+    "examples/helm/praxis-gateway/render-consumer.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Route requests to Grid sites",
+          "task": "Configure chart-rendered routing to Grid sites",
+          "summary": "Helm values render a Praxis gateway configuration that routes requests to listed Grid sites. This sample disables caller authentication and uses a NetworkPolicy to admit traffic from an authenticating front.",
+          "category": "companion",
+          "group": "Praxis gateway chart values",
+          "prerequisites": ["Keep the gateway behind the authenticating front; update the NetworkPolicy from selector to match that front.", "Set reachable site backend addresses and the gateway identity and CA Secrets."],
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        },
+        "v0.2.2": {
+          "title": "Route caller requests to Grid sites",
+          "task": "Configure the gateway to route requests to Grid sites",
+          "summary": "This chart writes praxis.yaml and routes requests to configured Grid site backends. The sample disables caller authentication and uses a NetworkPolicy to admit traffic from an authenticating front.",
+          "category": "companion",
+          "group": "Praxis Gateway Helm values",
+          "prerequisites": ["Replace the sample site backend address with a reachable Gateway endpoint.", "Set the Grid gateway identity and CA Secret names for peer connections.", "Keep auth.mode set to none behind the authenticating front and update the NetworkPolicy from selector to match that front."],
+          "outcome": "Requests admitted by the authenticating front route to the configured Grid site backend.",
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        },
+        "dev": {
+          "title": "Route caller requests to Grid sites",
+          "task": "Configure the gateway to route requests to Grid sites",
+          "summary": "This chart writes praxis.yaml and routes requests to configured Grid site backends. The sample disables caller authentication and uses a NetworkPolicy to admit traffic from an authenticating front.",
+          "category": "companion",
+          "group": "Praxis Gateway Helm values",
+          "prerequisites": ["Replace the sample site backend address with a reachable Gateway endpoint.", "Set the Grid gateway identity and CA Secret names for peer connections.", "Keep auth.mode set to none behind the authenticating front and update the NetworkPolicy from selector to match that front."],
+          "outcome": "Requests admitted by the authenticating front route to the configured Grid site backend.",
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        }
+      }
+    },
+    "examples/helm/praxis-gateway/render-provider.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Serve Grid peers and forward to a local backend",
+          "task": "Configure the Grid peer gateway",
+          "summary": "Helm values render a gateway that serves Grid peers over mTLS and forwards requests to one local model backend.",
+          "category": "companion",
+          "group": "Praxis gateway chart values",
+          "prerequisites": ["Replace peerTrust.digest with the peer leaf certificate’s SHA-256 digest.", "Set backends.local.endpoint to the local model Service ClusterIP."],
+          "outcome": "The gateway serves trusted Grid peers and forwards their requests to the configured local model service.",
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        },
+        "v0.2.2": {
+          "title": "Serve Grid peers and forward to a local backend",
+          "task": "Configure the Grid peer gateway",
+          "summary": "The chart writes praxis.yaml for a gateway that serves Grid peers over mTLS and forwards requests to one local model backend.",
+          "category": "companion",
+          "group": "Praxis Gateway Helm values",
+          "prerequisites": ["Replace peerTrust.digest with the peer leaf certificate’s SHA-256 digest.", "Set backends.local.endpoint to the local model Service ClusterIP and port."],
+          "outcome": "The gateway accepts the configured peer identity and forwards requests to the local model backend.",
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        },
+        "dev": {
+          "title": "Serve Grid peers and forward to a local backend",
+          "task": "Configure the Grid peer gateway",
+          "summary": "The chart writes praxis.yaml for a gateway that serves Grid peers over mTLS and forwards requests to one local model backend.",
+          "category": "companion",
+          "group": "Praxis Gateway Helm values",
+          "prerequisites": ["Replace peerTrust.digest with the peer leaf certificate’s SHA-256 digest.", "Set backends.local.endpoint to the local model Service ClusterIP and port."],
+          "outcome": "The gateway accepts the configured peer identity and forwards requests to the local model backend.",
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        }
+      }
+    },
+    "examples/helm/praxis-gateway/operator.yaml": {
+      "versions": {
+        "v0.3.2": {
+          "title": "Mount operator-managed gateway configuration",
+          "task": "Run a gateway after the Grid operator publishes its configuration",
+          "summary": "Helm values select the operator-managed configuration source. The gateway pod waits for the ConfigMap created by the Grid operator.",
+          "category": "companion",
+          "group": "Praxis gateway chart values",
+          "prerequisites": ["Keep the ClusterIP Service behind an authenticating front; the operator-generated configuration has no caller authentication.", "Change the NetworkPolicy selector to match the authenticating front in this namespace."],
+          "outcome": "The gateway starts after the operator creates its configuration ConfigMap.",
+          "related_guides": [
+            {"label": "Praxis gateway chart examples", "source": "examples/helm/praxis-gateway/README.md"}
+          ]
+        }
+      }
     }
   }
 }

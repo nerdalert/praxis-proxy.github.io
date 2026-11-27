@@ -1,0 +1,12 @@
+{{ define "main" }}
+<article class="td-content praxis-guide">
+  <header>
+    <h1>{{ .Title }}</h1>
+    {{ with .Description }}<p class="lead">{{ . }}</p>{{ end }}
+  </header>
+  {{ .Content }}
+  <footer class="mt-5 pt-4 border-top">
+    {{ partial "landing-contribution.html" . }}
+  </footer>
+</article>
+{{ end }}
