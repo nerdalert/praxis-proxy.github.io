@@ -25,6 +25,7 @@
   // Each Gateway accepts local routing state independently of the others.
   const mainPanel = root.querySelector('#gn-panel-site');
   const mainMap = mainPanel.querySelector('[data-main-map]');
+  const compactMap = mainPanel.querySelector('[data-main-compact]');
   const mainControls = mainPanel.querySelector('[data-main-controls]');
   const mainSteps = [...mainPanel.querySelectorAll('[data-main-step-item]')];
   const mainStatus = mainPanel.querySelector('[data-main-status]');
@@ -32,103 +33,75 @@
   const next = mainPanel.querySelector('[data-main-next]');
   const play = mainPanel.querySelector('[data-main-play]');
   const count = mainPanel.querySelector('[data-main-count]');
+  const requestLabels = [...mainMap.querySelectorAll('[data-main-request-label]')];
   let mainStep = 0;
   let timer = 0;
 
+  const signalStates = {
+    normal: {
+      atlas: { queue: 'Queue depth · steady', kv: 'KV cache pressure · low' },
+      nova: { queue: 'Queue depth · steady', kv: 'KV cache pressure · low' },
+    },
+    rising: {
+      atlas: { queue: 'Queue depth · rising', kv: 'KV cache pressure · elevated' },
+      nova: { queue: 'Queue depth · steady', kv: 'KV cache pressure · low' },
+    },
+    easing: {
+      atlas: { queue: 'Queue depth · easing', kv: 'KV cache pressure · easing' },
+      nova: { queue: 'Queue depth · steady', kv: 'KV cache pressure · low' },
+    },
+    withdrawn: {
+      atlas: { queue: 'Queue depth · not routed', kv: 'KV cache pressure · not routed' },
+      nova: { queue: 'Queue depth · steady', kv: 'KV cache pressure · low' },
+    },
+    unavailable: {
+      atlas: { queue: 'Queue depth · unavailable', kv: 'KV cache pressure · unavailable' },
+      nova: { queue: 'Queue depth · unavailable', kv: 'KV cache pressure · unavailable' },
+    },
+  };
+
   const story = [
     {
-      label: 'Declare Atlas capacity',
-      description: 'Atlas becomes available in the Central cluster. Gateway A and Gateway D still use v1 and independently route new requests to Nova.',
-      versions: { a: 'v1', b: 'v1', c: 'v1', d: 'v1' }, published: 'v1',
-      atlas: 'Available · awaiting state', nova: 'Eligible',
-      flows: ['client-a', 'client-d', 'route-nova-a', 'return-nova-a', 'route-nova-d', 'return-nova-d'],
+      label: 'Route to Nova',
+      description: 'The client enters through the Hub Gateway. The request crosses the configured authenticated hop to the Nova spoke Gateway and reaches local Nova inference.',
+      version: 'v1', selected: 'nova', requestLabel: 'request-nova', atlas: 'Not shared with hub', nova: 'Selected · eligible', signalState: 'normal',
+      flows: ['entry-hub', 'route-nova-hop', 'route-nova-inference', 'return-nova-inference', 'return-nova-hop', 'return-hub'],
     },
     {
-      label: 'Operators exchange trusted state',
-      description: 'The West, Central, and East Grid Operators exchange trusted state about Atlas. Gateways remain on v1 until they accept a local update.',
-      versions: { a: 'v1', b: 'v1', c: 'v1', d: 'v1' }, published: 'v1',
-      atlas: 'Provider state exchanged', nova: 'Eligible',
-      flows: ['control'],
+      label: 'Learn about Atlas',
+      description: 'The Atlas operator shares provider state with the Hub operator. Atlas is known but awaits hub configuration, so this request still goes to Nova.',
+      version: 'v1', selected: 'nova', requestLabel: 'request-nova', atlas: 'Shared · awaiting hub config', nova: 'Selected · eligible', signalState: 'normal',
+      flows: ['entry-hub', 'control-atlas', 'route-nova-hop', 'route-nova-inference', 'return-nova-inference', 'return-nova-hop', 'return-hub'],
     },
     {
-      label: 'Publish local configuration',
-      description: 'Grid Operators publish routing state v2 to local Gateways. Each Gateway continues using v1 until it accepts the update.',
-      versions: { a: 'v1', b: 'v1', c: 'v1', d: 'v1' }, published: 'v2',
-      atlas: 'Routing update prepared', nova: 'Eligible',
-      flows: ['control', 'config'],
+      label: 'Accept the Atlas update',
+      description: 'The Hub operator publishes updated routing configuration and the Hub Gateway accepts v2. This new request can now select Atlas through its spoke Gateway.',
+      version: 'v2', selected: 'atlas', requestLabel: 'request-atlas', atlas: 'Selected · eligible', nova: 'Eligible', signalState: 'normal',
+      flows: ['entry-hub', 'publish-config', 'route-atlas-hop', 'route-atlas-inference', 'return-atlas-inference', 'return-atlas-hop', 'return-hub'],
     },
     {
-      label: 'Gateway A and B accept v2',
-      description: 'Gateway A and Gateway B have accepted v2 and can select Atlas. Gateway C and Gateway D still use v1 and independently select Nova.',
-      versions: { a: 'v2', b: 'v2', c: 'v1', d: 'v1' }, published: 'v2',
-      atlas: 'Eligible · state v2', nova: 'Eligible',
-      flows: ['control', 'config'],
+      label: 'Rising pressure',
+      description: 'Atlas remains eligible and still has room, but its load signals show more pressure than Nova’s. With both spokes in the same priority group and fresh signals available, the Hub Gateway can send a larger share of new, unbound requests to Nova. This request takes that route.',
+      version: 'v2', selected: 'nova', requestLabel: 'request-nova', atlas: 'Eligible · under pressure', nova: 'Selected · eligible', signalState: 'rising',
+      flows: ['entry-hub', 'route-nova-hop', 'route-nova-inference', 'return-nova-inference', 'return-nova-hop', 'return-hub'],
     },
     {
-      label: 'Requests through A and D',
-      description: 'Client A reaches Atlas through Gateway A on v2. Client D reaches Nova through Gateway D on v1. Each response returns through its entry Gateway.',
-      versions: { a: 'v2', b: 'v2', c: 'v1', d: 'v1' }, published: 'v2',
-      atlas: 'Selected by Gateway A · eligible', nova: 'Selected by Gateway D · eligible',
-      flows: ['control', 'config', 'client-a', 'client-d', 'route-atlas-a', 'return-atlas-a', 'route-nova-d', 'return-nova-d'],
+      label: 'Pressure eases',
+      description: 'Atlas pressure eases and both spokes remain eligible. Configured signals can send more new traffic to Atlas again; this example request selects Atlas. Existing streams keep their original connections.',
+      version: 'v2', selected: 'atlas', requestLabel: 'request-atlas', atlas: 'Selected · pressure easing', nova: 'Eligible', signalState: 'easing',
+      flows: ['entry-hub', 'route-atlas-hop', 'route-atlas-inference', 'return-atlas-inference', 'return-atlas-hop', 'return-hub'],
     },
     {
-      label: 'Withdraw Atlas; keep its stream',
-      description: 'Atlas is withdrawn from new routing state. Gateway A still has v2, Gateway D still has v1, and the existing A-to-Atlas stream keeps its original path.',
-      versions: { a: 'v2', b: 'v2', c: 'v1', d: 'v1' }, published: 'v2',
-      atlas: 'Withdrawn · existing stream remains', nova: 'Eligible',
-      flows: ['control', 'config', 'client-a', 'route-atlas-a', 'return-atlas-a', 'existing'],
+      label: 'Withdraw Atlas',
+      description: 'The Hub Gateway has accepted v3 without Atlas, so this new request goes to Nova. An already-open Atlas stream can stay on its existing connection while the Atlas backend and that connection remain available.',
+      version: 'v3', selected: 'nova', requestLabel: 'request-nova', atlas: 'Withdrawn · excluded from new routes', nova: 'Selected · eligible', signalState: 'withdrawn',
+      flows: ['entry-hub', 'publish-config', 'route-nova-hop', 'route-nova-inference', 'return-nova-inference', 'return-nova-hop', 'return-hub'],
     },
     {
-      label: 'Publish v3 without Atlas',
-      description: 'Grid Operators publish v3 without Atlas. Gateways keep their previous accepted state until each receives v3; the existing Atlas stream remains on its original path.',
-      versions: { a: 'v2', b: 'v2', c: 'v1', d: 'v1' }, published: 'v3',
-      atlas: 'Withdrawn · existing stream remains', nova: 'Eligible',
-      flows: ['control', 'config', 'client-a', 'route-atlas-a', 'return-atlas-a', 'existing'],
-    },
-    {
-      label: 'Gateway C accepts v3',
-      description: 'Gateway C has accepted v3 and sends Client C’s new request to Nova. Gateway A still has the previous routes; its existing Atlas stream stays on the same path.',
-      versions: { a: 'v2', b: 'v2', c: 'v3', d: 'v1' }, published: 'v3',
-      atlas: 'Withdrawn · existing stream remains', nova: 'Selected by Gateway C · eligible',
-      flows: ['control', 'config', 'client-a', 'client-c', 'route-atlas-a', 'return-atlas-a', 'route-nova-c', 'return-nova-c', 'existing'],
-    },
-    {
-      label: 'Gateway A accepts v3; new route to Nova',
-      description: 'Gateway A has accepted v3; Client A’s next request selects Nova. Gateway D still uses v1 and independently selects Nova. The existing Atlas stream remains on its original path.',
-      versions: { a: 'v3', b: 'v2', c: 'v3', d: 'v1' }, published: 'v3',
-      atlas: 'Withdrawn · existing stream remains', nova: 'Selected by Gateway A · eligible',
-      flows: ['control', 'config', 'client-a', 'route-atlas-a', 'return-atlas-a', 'route-nova-a', 'return-nova-a', 'existing'],
-    },
-    {
-      label: 'Gateway D accepts v3',
-      description: 'Gateway D accepts v3 after Gateway A. Client D’s next request selects Nova from Gateway D’s updated local state; Gateway B still has v2.',
-      versions: { a: 'v3', b: 'v2', c: 'v3', d: 'v3' }, published: 'v3',
-      atlas: 'Withdrawn · existing stream remains', nova: 'Selected by Gateway D · eligible',
-      flows: ['control', 'config', 'client-d', 'route-atlas-a', 'return-atlas-a', 'route-nova-d', 'return-nova-d', 'existing'],
-    },
-    {
-      label: 'Gateway B accepts v3',
-      description: 'Gateway B accepts v3 last. All four Gateways now have v3, accepted at different times. New requests through A, C, and D use Nova.',
-      versions: { a: 'v3', b: 'v3', c: 'v3', d: 'v3' }, published: 'v3',
-      atlas: 'Withdrawn · existing stream remains', nova: 'Eligible · state v3',
-      flows: ['control', 'config', 'client-a', 'client-c', 'client-d', 'route-atlas-a', 'return-atlas-a', 'route-nova-a', 'return-nova-a', 'route-nova-c', 'return-nova-c', 'route-nova-d', 'return-nova-d', 'existing'],
-    },
-    {
-      label: 'Withdraw Nova; Gateway A accepts v4',
-      description: 'Nova is withdrawn and Gateway A accepts v4 first. It has no eligible destination and rejects Client A’s new request locally; other Gateways still hold v3.',
-      versions: { a: 'v4', b: 'v3', c: 'v3', d: 'v3' }, published: 'v4',
-      atlas: 'Withdrawn', nova: 'Withdrawn',
-      flows: ['control', 'config', 'client-a', 'reject-a'],
-    },
-    {
-      label: 'Other Gateways accept v4',
-      description: [
-        'Gateways B, C, and D later accept v4.',
-        'No eligible destination remains. New requests through Gateway A or Gateway D are rejected locally; unavailable or forbidden destinations are not used as fallback.',
-      ],
-      versions: { a: 'v4', b: 'v4', c: 'v4', d: 'v4' }, published: 'v4',
-      atlas: 'Unavailable · no eligible route', nova: 'Unavailable · no eligible route',
-      flows: ['control', 'config', 'client-a', 'client-d', 'reject-a', 'reject-d'],
+      label: 'No eligible destination',
+      description: 'Both routes have been withdrawn from the Hub Gateway’s accepted configuration. With no eligible destination for this model, the request stops at the Hub Gateway.',
+      version: 'v4', selected: null, requestLabel: null, atlas: 'Unavailable · no eligible route', nova: 'Unavailable · no eligible route', signalState: 'unavailable',
+      flows: ['entry-hub', 'reject-hub'],
     },
   ];
 
@@ -145,36 +118,66 @@
     mainStep = Math.max(0, Math.min(story.length - 1, index));
     const current = story[mainStep];
     mainMap.setAttribute('data-step', String(mainStep));
+    mainMap.setAttribute('data-selected-spoke', current.selected || 'none');
+    mainMap.setAttribute('data-signal-state', current.signalState);
+    compactMap.setAttribute('data-selected-spoke', current.selected || 'none');
+    compactMap.querySelector('[data-compact-hub-state]').textContent = 'routing state ' + current.version + ' · accepted';
+    compactMap.querySelector('[data-compact-control-state]').hidden = !current.flows.includes('control-atlas');
+    compactMap.querySelector('[data-compact-control-config]').hidden = !current.flows.includes('publish-config');
+    compactMap.querySelector('[data-compact-reject]').hidden = current.selected !== null;
+    compactMap.querySelectorAll('[data-compact-response]').forEach(response => {
+      response.hidden = response.getAttribute('data-compact-response') !== current.selected;
+    });
     mainMap.querySelectorAll('[data-main-flow]').forEach(path => {
       path.classList.toggle('is-visible', current.flows.includes(path.getAttribute('data-main-flow')));
     });
-    const newRequestVisible = current.flows.some(name => name.startsWith('route-nova-') || name.startsWith('reject-'));
-    const responseVisible = current.flows.some(name => name.startsWith('return-'));
-    const existingVisible = current.flows.includes('existing');
+    mainMap.querySelector('[data-main-reject="hub"]').classList.toggle('is-visible', current.selected === null);
     mainMap.querySelectorAll('[data-main-flow-label]').forEach(label => {
       const kind = label.getAttribute('data-main-flow-label');
       label.classList.toggle('is-visible',
-        (kind === 'new-request' && newRequestVisible) ||
-        (kind === 'response' && responseVisible) ||
-        (kind === 'existing' && existingVisible));
+        (kind === 'control' && current.flows.includes('control-atlas')) ||
+        (kind === 'config' && current.flows.includes('publish-config')) ||
+        (kind === 'secure-atlas' && current.selected === 'atlas') ||
+        (kind === 'secure-nova' && current.selected === 'nova') ||
+        (kind === 'response-atlas' && current.flows.includes('return-atlas-hop')) ||
+        (kind === 'response-nova' && current.flows.includes('return-nova-hop')));
     });
-    mainMap.querySelectorAll('[data-gateway-version]').forEach(label => {
-      const gateway = label.getAttribute('data-gateway-version');
-      const version = current.versions[gateway];
-      label.textContent = 'routing state ' + version;
-      const group = label.closest('.gn-gateway');
-      group.classList.toggle('is-updated', version !== 'v1');
-      group.classList.toggle('is-stale', version !== current.published);
+    requestLabels.forEach(label => {
+      label.classList.toggle('is-visible', current.requestLabel === label.getAttribute('data-main-request-label'));
     });
-    const atlas = mainMap.querySelector('[data-endpoint="atlas"]');
-    atlas.classList.toggle('is-withdrawn', mainStep >= 5);
-    mainMap.querySelector('[data-endpoint-status="atlas"]').textContent = current.atlas;
-    const nova = mainMap.querySelector('[data-endpoint="nova"]');
-    nova.classList.toggle('is-withdrawn', mainStep >= 11);
-    mainMap.querySelector('[data-endpoint-status="nova"]').textContent = current.nova;
-    mainMap.querySelectorAll('[data-main-reject]').forEach(reject => {
-      const gateway = reject.getAttribute('data-main-reject');
-      reject.classList.toggle('is-visible', current.flows.includes('reject-' + gateway));
+    mainMap.querySelector('[data-hub-state]').textContent = 'routing state ' + current.version + ' · accepted';
+    mainMap.querySelectorAll('[data-spoke-gateway]').forEach(gateway => {
+      gateway.classList.toggle('is-selected', gateway.getAttribute('data-spoke-gateway') === current.selected);
+    });
+    const signalState = signalStates[current.signalState];
+    ['atlas', 'nova'].forEach(name => {
+      const endpoint = mainMap.querySelector('[data-endpoint="' + name + '"]');
+      const state = current[name];
+      endpoint.classList.toggle('is-selected', current.selected === name);
+      endpoint.classList.toggle('is-pressure', name === 'atlas' && current.signalState === 'rising');
+      endpoint.classList.toggle('is-recovering', name === 'atlas' && current.signalState === 'easing');
+      endpoint.classList.toggle('is-withdrawn', state.startsWith('Withdrawn'));
+      endpoint.classList.toggle('is-unavailable', state.startsWith('Unavailable'));
+      const compactSpoke = compactMap.querySelector('[data-compact-spoke="' + name + '"]');
+      compactSpoke.classList.toggle('is-selected', current.selected === name);
+      compactSpoke.classList.toggle('is-pressure', name === 'atlas' && current.signalState === 'rising');
+      compactSpoke.classList.toggle('is-recovering', name === 'atlas' && current.signalState === 'easing');
+      compactSpoke.classList.toggle('is-withdrawn', state.startsWith('Withdrawn'));
+      compactSpoke.classList.toggle('is-unavailable', state.startsWith('Unavailable'));
+      compactMap.querySelector('[data-compact-route="' + name + '"]').hidden = current.selected !== name;
+      compactMap.querySelector('[data-compact-inference="' + name + '"]').hidden = current.selected !== name;
+      mainMap.querySelector('[data-endpoint-status="' + name + '"]').textContent = state;
+      compactMap.querySelector('[data-compact-status="' + name + '"]').textContent = state;
+      const queue = mainMap.querySelector('[data-main-signal="' + name + '-queue"]');
+      const kv = mainMap.querySelector('[data-main-signal="' + name + '-kv"]');
+      queue.textContent = signalState[name].queue;
+      kv.textContent = signalState[name].kv;
+      compactMap.querySelector('[data-compact-signal="' + name + '-queue"]').textContent = signalState[name].queue;
+      compactMap.querySelector('[data-compact-signal="' + name + '-kv"]').textContent = signalState[name].kv;
+      queue.setAttribute('data-signal-level', current.signalState);
+      kv.setAttribute('data-signal-level', current.signalState);
+      compactMap.querySelector('[data-compact-signal="' + name + '-queue"]').setAttribute('data-signal-level', current.signalState);
+      compactMap.querySelector('[data-compact-signal="' + name + '-kv"]').setAttribute('data-signal-level', current.signalState);
     });
     mainSteps.forEach((item, step) => {
       if (step === mainStep) item.setAttribute('aria-current', 'step');
@@ -229,20 +232,24 @@
     preferred: {
       entry: 'east', destination: 'east', dns: 'east',
       paths: ['dns-query', 'dns-east', 'request-east', 'route-east'],
+      mobileRoute: 'Gateway US-East → local inference',
       gateways: { east: 'Entry selected', central: 'Available', west: 'Available' },
       inference: { east: 'Selected', central: 'Eligible', west: 'Eligible' },
       announcement: 'Global DNS selects the US-East gateway. The request enters there, and Grid selects US-East inference.',
     },
     fallback: {
       entry: 'east', destination: 'central', dns: 'east',
-      paths: ['dns-query', 'dns-east', 'request-east', 'route-fallback'],
-      gateways: { east: 'Entry selected', central: 'Available', west: 'Available' },
+      unavailableInference: ['east'],
+      paths: ['dns-query', 'dns-east', 'request-east', 'route-fallback-hop', 'route-fallback'],
+      mobileRoute: 'Gateway US-East → Gateway US-Central → inference',
+      gateways: { east: 'Entry selected', central: 'Destination Gateway', west: 'Available' },
       inference: { east: 'Unavailable', central: 'Selected', west: 'Eligible' },
-      announcement: 'US-East inference is unavailable. The request enters Gateway US-East, and Grid routes it to US-Central because policy permits that fallback.',
+      announcement: 'US-East inference is unavailable. Gateway US-East forwards to Gateway US-Central, where inference runs because policy permits the fallback.',
     },
     gateway: {
       entry: 'central', destination: 'central', dns: 'central', unavailableGateway: 'east',
       paths: ['dns-query', 'dns-central', 'request-central', 'route-central'],
+      mobileRoute: 'Gateway US-Central → local inference',
       gateways: { east: 'Unavailable', central: 'Entry selected', west: 'Available' },
       inference: { east: 'Eligible', central: 'Selected', west: 'Eligible' },
       announcement: 'The US-East gateway is unavailable. Global DNS directs the client to Gateway US-Central, which sends inference there.',
@@ -250,6 +257,7 @@
     forbidden: {
       entry: 'east', destination: null, dns: 'east', unavailableInference: ['east', 'central'], prohibitedInference: 'west',
       paths: ['dns-query', 'dns-east', 'request-east'], rejectAt: 'east',
+      mobileRoute: 'Rejected at Gateway US-East · no permitted inference route',
       gateways: { east: 'Entry selected', central: 'Available', west: 'Available' },
       inference: { east: 'Unavailable', central: 'Unavailable', west: 'Blocked by policy' },
       announcement: 'The request reaches Gateway US-East. US-East and US-Central inference are unavailable; US-West is blocked by policy, so the gateway rejects the request.',
@@ -263,6 +271,7 @@
     regionMap.querySelectorAll('[data-region-path]').forEach(path => {
       path.classList.toggle('is-visible', scenario.paths.includes(path.getAttribute('data-region-path')));
     });
+    regionMap.querySelector('[data-region-hop-label]').classList.toggle('is-visible', state === 'fallback');
     regionMap.querySelectorAll('[data-region-reject-mark]').forEach(mark => {
       mark.classList.toggle('is-visible', mark.getAttribute('data-region-reject-mark') === scenario.rejectAt);
     });
@@ -292,9 +301,7 @@
     const regionLabels = { east: 'US-East', central: 'US-Central', west: 'US-West' };
     regionMap.querySelector('[data-region-dns-target]').textContent = 'Gateway · ' + regionLabels[scenario.dns];
     regionMap.querySelector('[data-region-request-entry]').textContent = 'Gateway · ' + regionLabels[scenario.entry];
-    regionMap.querySelector('[data-region-mobile-route]').textContent = scenario.destination ?
-      'Gateway · ' + regionLabels[scenario.entry] + ' → ' + regionLabels[scenario.destination] + ' inference' :
-      'Rejected at Gateway · ' + regionLabels[scenario.entry];
+    regionMap.querySelector('[data-region-mobile-route]').textContent = scenario.mobileRoute;
     announce(regionStatus, scenario.announcement);
   };
   regionChoices.forEach(button => button.addEventListener('click', () => setRegion(button.dataset.regionChoice)));
@@ -310,23 +317,27 @@
     balanced: {
       west: 'Eligible',
       east: 'Eligible',
-      announcement: 'Both sites remain eligible. Similar signals leave new requests at the illustrative baseline share under configured policy.',
+      ratio: 'West 50% · East 50%',
+      announcement: 'Both sites remain eligible. This illustration shows a 50/50 share of new requests under similar configured signals.',
     },
     pressure: {
       west: 'Rising pressure · eligible',
       east: 'More room · eligible',
-      announcement: 'Both sites remain eligible. Rising queue depth or KV-cache pressure at West shifts more new requests to East, which has more room; existing streams stay on their selected paths.',
+      ratio: 'West 30% · East 70%',
+      announcement: 'Both sites remain eligible. Rising queue depth or KV-cache pressure at West shifts this illustrative share of new requests to 30/70 toward East; existing streams stay on their selected paths.',
     },
     unavailable: {
       west: 'Unavailable · excluded',
       east: 'Selected · eligible',
-      announcement: 'Site West is unavailable and drops out of eligible destinations. New requests use permitted Site East; this is not a pressure shift.',
+      ratio: 'West 0% · East 100%',
+      announcement: 'Site West is unavailable and drops out of eligible destinations. New requests use permitted Site East; this is an availability change, not a pressure shift.',
     },
   };
   const setSignal = state => {
     const previous = signalMap.getAttribute('data-signal-state');
     const current = signalMessages[state];
     signalMap.setAttribute('data-signal-state', state);
+    signalMap.querySelector('[data-signal-ratio]').textContent = current.ratio;
     signalChoices.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.signalChoice === state)));
     signalMap.querySelectorAll('[data-signal-site]').forEach(site => {
       const name = site.getAttribute('data-signal-site');
@@ -396,15 +407,16 @@
     securityMap.dataset.external = external ? 'on' : 'off';
     securityMap.querySelector('[data-security-copy="trust"]').textContent = trust === 'trusted' ? 'Trusted site' : 'Rejected · untrusted';
     securityMap.querySelector('[data-security-copy="access"]').textContent = access === 'permitted' ? 'Destination permitted' : 'Destination blocked';
-    securityMobileFlow.hidden = !(external && trust === 'trusted' && access === 'permitted');
-    if (trust === 'untrusted') {
-      announce(securityStatus, 'Configured peer trust rejects this site identity and its published state before destination routing.');
-    } else if (access === 'blocked') {
-      announce(securityStatus, 'The site is trusted, but this destination is outside configured access policy and stays excluded.');
-    } else if (external) {
-      announce(securityStatus, 'Gateway A reads a provider credential from its local secret source—not a client credential—and adds it only to the approved request for the selected provider.');
+    securityMobileFlow.hidden = !external;
+    const remoteState = trust === 'untrusted' ?
+      'Configured peer trust rejects the remote site identity and state before routing.' :
+      access === 'blocked' ?
+        'The remote site is trusted, but destination policy excludes its inference endpoint.' :
+        'Configured trust accepts the remote site state. When configured, mTLS verifies the Gateway peers on the inter-site hop.';
+    if (external) {
+      announce(securityStatus, remoteState + ' Separately, Gateway A reads the selected provider credential from its local Secret source and adds it only to that approved outbound request; it is not a client credential.');
     } else {
-      announce(securityStatus, 'Configured trust accepts the participating site. A permitted destination can be used; secured transport verifies its intended peer when enabled.');
+      announce(securityStatus, remoteState);
     }
   };
   [...trustInputs, ...accessInputs, externalInput].forEach(input => input.addEventListener('change', setSecurity));
